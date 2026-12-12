@@ -118,7 +118,7 @@ jobs:
         # version and checksum here and --minversion in .swiftformat together.
         env:
           SWIFTFORMAT_VERSION: "0.64.8"
-          SWIFTFORMAT_SHA256: "0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b"
+          SWIFTFORMAT_SHA256: "0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b"  # pragma: allowlist secret (public release checksum)
         run: |
           curl -fsSL -o "$RUNNER_TEMP/swiftformat.zip" \
             "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip"
