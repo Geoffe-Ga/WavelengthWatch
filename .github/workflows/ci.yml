@@ -113,7 +113,20 @@ jobs:
           fi
 
       - name: Install SwiftFormat
-        run: brew install swiftformat
+        # Pinned so a new SwiftFormat release can't add or tighten a lint rule
+        # and turn every PR red without a code change. To upgrade, bump the
+        # version and checksum here and --minversion in .swiftformat together.
+        env:
+          SWIFTFORMAT_VERSION: "0.64.8"
+          SWIFTFORMAT_SHA256: "0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b"  # pragma: allowlist secret (public release checksum)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/swiftformat.zip" \
+            "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip"
+          echo "${SWIFTFORMAT_SHA256}  $RUNNER_TEMP/swiftformat.zip" | shasum -a 256 -c -
+          unzip -o -q "$RUNNER_TEMP/swiftformat.zip" -d "$RUNNER_TEMP/swiftformat"
+          chmod +x "$RUNNER_TEMP/swiftformat/swiftformat"
+          echo "$RUNNER_TEMP/swiftformat" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/swiftformat/swiftformat" --version
 
       - name: SwiftFormat check
         run: swiftformat --lint frontend

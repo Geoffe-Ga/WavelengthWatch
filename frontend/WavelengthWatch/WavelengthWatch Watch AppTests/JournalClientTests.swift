@@ -32,7 +32,7 @@ struct JournalClientLocalFirstTests {
     #expect(try repository.fetch(id: entry.id) != nil)
   }
 
-  @Test func localSaveFailsIfRepositoryThrows() async throws {
+  @Test func localSaveFailsIfRepositoryThrows() async {
     let repository = FailingJournalRepository()
     let syncSettings = SyncSettings(persistence: MockSyncSettingsPersistence())
     let apiClient = SuccessfulAPIClientSpy()
@@ -237,7 +237,7 @@ struct JournalClientQueueIntegrationTests {
     try #expect(repository.fetch(id: unwrappedID)?.syncStatus == .pending)
   }
 
-  @Test func submit_retryableServerError_enqueuesEntry() async throws {
+  @Test func submit_retryableServerError_enqueuesEntry() async {
     let repository = InMemoryJournalRepository()
     let queue = InMemoryJournalQueueSpy()
     let syncSettings = SyncSettings(persistence: MockSyncSettingsPersistence())
