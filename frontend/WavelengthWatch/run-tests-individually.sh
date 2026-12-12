@@ -137,8 +137,23 @@ echo "✅ Build complete."
 echo ""
 
 LOG_DIR="/tmp/watchos_tests"
+# xcodebuild refuses to write a result bundle over an existing one.
+rm -rf "$LOG_DIR"
 mkdir -p "$LOG_DIR"
 LOG_FILE="$LOG_DIR/all_tests.log"
+
+# Run-time flags shared by every test-without-building call. Parallel testing
+# is a run-time setting, so it has to be turned off here and not only at
+# build-for-testing; without it the scheme's default applies and Swift Testing
+# runs tests concurrently inside the single test-host app.
+TEST_RUN_FLAGS=(
+  -parallel-testing-enabled NO
+  -maximum-concurrent-test-simulator-destinations 1
+)
+
+# Lines worth showing from a failed run: assertion failures, plus host-app
+# crashes and relaunches, which name the test that was running at the time.
+FAILURE_PATTERN="failed on|Expectation failed|recorded an issue|XCTAssert.*failed|TEST FAILED|error: |Restarting after unexpected exit|crashed|Crash:|Test crashed"
 
 if [ "$INDIVIDUAL_MODE" = true ] || [ ${#SUITES[@]} -eq 1 ]; then
   # Individual mode: run each suite separately (legacy behavior)
@@ -159,6 +174,8 @@ if [ "$INDIVIDUAL_MODE" = true ] || [ ${#SUITES[@]} -eq 1 ]; then
       -xctestrun "$(find "$DERIVED_DATA_PATH" -name "*.xctestrun" | head -1)" \
       -destination "$DESTINATION" \
       -only-testing:"$TEST_TARGET/$suite" \
+      "${TEST_RUN_FLAGS[@]}" \
+      -resultBundlePath "$LOG_DIR/${suite}.xcresult" \
       2>&1); then
       # Test failed - save output to disk for analysis
       echo "$TEST_OUTPUT" > "$SUITE_LOG"
@@ -169,7 +186,7 @@ if [ "$INDIVIDUAL_MODE" = true ] || [ ${#SUITES[@]} -eq 1 ]; then
       echo ""
       echo "Failure details for $suite:"
       echo "---"
-      echo "$TEST_OUTPUT" | grep -E -A 5 "failed on|Expectation failed|recorded an issue|XCTAssert.*failed|TEST FAILED|error: " | head -40 || echo "No error details found"
+      echo "$TEST_OUTPUT" | grep -E -A 5 "$FAILURE_PATTERN" | head -40 || echo "No error details found"
       echo "---"
       echo "Full log: $SUITE_LOG"
     else
@@ -182,7 +199,7 @@ if [ "$INDIVIDUAL_MODE" = true ] || [ ${#SUITES[@]} -eq 1 ]; then
         echo ""
         echo "Failure details for $suite:"
         echo "---"
-        echo "$TEST_OUTPUT" | grep -E -A 5 "failed on|Expectation failed|recorded an issue|XCTAssert.*failed|TEST FAILED|error: " | head -40 || echo "No error details found"
+        echo "$TEST_OUTPUT" | grep -E -A 5 "$FAILURE_PATTERN" | head -40 || echo "No error details found"
         echo "---"
         echo "Full log: $SUITE_LOG"
       else
@@ -231,6 +248,8 @@ else
     -xctestrun "$(find "$DERIVED_DATA_PATH" -name "*.xctestrun" | head -1)" \
     -destination "$DESTINATION" \
     "${ONLY_TESTING_ARGS[@]}" \
+    "${TEST_RUN_FLAGS[@]}" \
+    -resultBundlePath "$LOG_DIR/all_tests.xcresult" \
     2>&1); then
     # Tests failed - save output to disk for analysis
     echo "$TEST_OUTPUT" > "$LOG_FILE"
@@ -241,7 +260,7 @@ else
     echo ""
     echo "Failure details:"
     echo "---"
-    echo "$TEST_OUTPUT" | grep -E -A 5 "failed on|Expectation failed|recorded an issue|XCTAssert.*failed|TEST FAILED|error: " | head -60 || echo "No error details found"
+    echo "$TEST_OUTPUT" | grep -E -A 5 "$FAILURE_PATTERN" | head -60 || echo "No error details found"
     echo "---"
     echo "Full log: $LOG_FILE"
     echo ""
@@ -258,7 +277,7 @@ else
       echo ""
       echo "Failure details:"
       echo "---"
-      echo "$TEST_OUTPUT" | grep -E -A 5 "failed on|Expectation failed|recorded an issue|XCTAssert.*failed|TEST FAILED|error: " | head -60 || echo "No error details found"
+      echo "$TEST_OUTPUT" | grep -E -A 5 "$FAILURE_PATTERN" | head -60 || echo "No error details found"
       echo "---"
       echo "Full log: $LOG_FILE"
       echo ""
