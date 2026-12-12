@@ -113,29 +113,49 @@ jobs:
           fi
 
       - name: Install SwiftFormat
-        run: brew install swiftformat
+        # Pinned so a new SwiftFormat release can't add or tighten a lint rule
+        # and turn every PR red without a code change. To upgrade, bump the
+        # version and checksum here and --minversion in .swiftformat together.
+        env:
+          SWIFTFORMAT_VERSION: "0.64.8"
+          SWIFTFORMAT_SHA256: "0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b"  # pragma: allowlist secret (public release checksum)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/swiftformat.zip" \
+            "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip"
+          echo "${SWIFTFORMAT_SHA256}  $RUNNER_TEMP/swiftformat.zip" | shasum -a 256 -c -
+          unzip -o -q "$RUNNER_TEMP/swiftformat.zip" -d "$RUNNER_TEMP/swiftformat"
+          chmod +x "$RUNNER_TEMP/swiftformat/swiftformat"
+          echo "$RUNNER_TEMP/swiftformat" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/swiftformat/swiftformat" --version
 
       - name: SwiftFormat check
         run: swiftformat --lint frontend
 
       - name: Build and test watchOS app
-        timeout-minutes: 35
+        timeout-minutes: 25
         run: |
           cd frontend/WavelengthWatch
-          # The watchOS simulator intermittently refuses to launch the app with
-          # "Application has termination assertions" (FBSOpenApplicationServiceErrorDomain),
-          # an infrastructure flake unrelated to the build. Reset simulator state
-          # and retry once before declaring failure.
-          for attempt in 1 2; do
-            echo "::group::watchOS test attempt $attempt"
-            xcrun simctl shutdown all || true
-            xcrun simctl erase all || true
-            if ./run-tests-individually.sh; then
-              echo "::endgroup::"
-              exit 0
-            fi
-            echo "::endgroup::"
-            echo "Attempt $attempt failed; resetting simulator and retrying."
-          done
-          echo "watchOS tests failed after 2 attempts."
-          exit 1
+          # Start from a clean simulator so state from the runner image can't
+          # leak into the run. This is setup, not a retry: the tests run once,
+          # and a failure is investigated from the artifacts below rather than
+          # re-run until it passes.
+          xcrun simctl shutdown all || true
+          xcrun simctl erase all || true
+          ./run-tests-individually.sh
+
+      - name: Collect watchOS crash reports
+        if: failure()
+        run: |
+          mkdir -p /tmp/watchos_tests/crash-reports
+          find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -iname '*WavelengthWatch*' \
+            -exec cp {} /tmp/watchos_tests/crash-reports/ \; 2>/dev/null || true
+          ls -la /tmp/watchos_tests/crash-reports
+
+      - name: Upload watchOS test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: watchos-test-results
+          path: /tmp/watchos_tests
+          retention-days: 14
+          if-no-files-found: ignore
