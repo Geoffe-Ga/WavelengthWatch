@@ -88,7 +88,7 @@ struct CatalogRepositoryFallbackTests {
   }
 
   @Test("loadCatalog still throws when remote fails and there is no cache at all")
-  func loadCatalog_remoteFailsWithEmptyCache_throws() async throws {
+  func loadCatalog_remoteFailsWithEmptyCache_throws() async {
     let cache = InMemoryCatalogCacheMock()
     let repository = makeRepository(
       remote: FailingRemoteStub(error: NetworkDown()),
@@ -102,7 +102,7 @@ struct CatalogRepositoryFallbackTests {
   }
 
   @Test("loadCatalog with forceRefresh throws when remote fails and there is no cache")
-  func loadCatalog_forceRefreshWithEmptyCache_throws() async throws {
+  func loadCatalog_forceRefreshWithEmptyCache_throws() async {
     let cache = InMemoryCatalogCacheMock()
     let repository = makeRepository(
       remote: FailingRemoteStub(error: NetworkDown()),

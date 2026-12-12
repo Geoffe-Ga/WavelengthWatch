@@ -5,3 +5,4 @@
 --strip-unused-args closure-only
 --self init-only
 --swiftversion 6.0
+--minversion 0.64.8
