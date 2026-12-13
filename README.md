@@ -2,104 +2,109 @@
 
 ## Overview
 
-WavelengthWatch is a watchOS-only companion for the Archetypal Wavelength. The watch app lets you browse every layer and phase, surfaces “medicinal” and “toxic” expressions side-by-side, and offers context-aware self-care strategies. Background refresh keeps the content current, while offline storage guarantees the curriculum is always available from your wrist.
+WavelengthWatch is an Apple Watch app for the Archetypal Wavelength. From your wrist you can browse every layer and phase of the model, see each feeling's "medicinal" and "toxic" expressions side by side, log how you feel, and find a self-care strategy that fits where you are in the cycle. Your journal stays on the watch by default, and the app keeps working offline.
 
-_Status_: The project has not yet been deployed to production. An eventual App Store launch is planned.
+Its AI-assistant counterpart, Wavelength Goblin, lives in a separate repository.
 
-- **watchOS SwiftUI app** – The `frontend/WavelengthWatch/WavelengthWatch.xcodeproj` target drives the UI with `ContentViewModel`, coordinating catalog loading, user selections, and journal submission feedback for the active layer and phase state.
-- **Aggregated curriculum API** – The FastAPI service (`backend/app.py`) mounts routers for catalog, layer, phase, curriculum, strategy, and journal data, seeding its SQLite database on startup before serving `/api/v1/*` routes.
-- **Disk-backed catalog caching** – `CatalogRepository` persists the aggregated `/api/v1/catalog` payload to the watch’s caches directory with a 24-hour TTL, instantly replaying saved data before attempting a refresh.
-- **Journal logging loop** – `JournalClient` stamps a stable pseudo-user ID, saves entries to local SQLite first, then optionally syncs to `/api/v1/journal` if cloud sync is enabled. The backend validates references and returns hydrated curriculum/strategy objects. Local storage ensures offline functionality and privacy-first design (cloud sync is opt-in).
-- **Configurable networking** – `AppConfiguration` reads the API base URL from `APIConfiguration.plist`, asserting in debug builds when the placeholder host is still active so local development misconfigurations are caught early.
+## What the app does
 
-## Implementation Snapshot
+- **Browse the Wavelength** – Scroll through the ten emotional layers (Beige through Clear Light) and the self-care Strategies layer, and swipe across the six phases: Rising, Peaking, Withdrawal, Diminishing, Bottoming Out and Restoration. Open any phase to see its medicinal and toxic expressions or its strategies.
+- **Log an emotion** – Tap an expression, or choose Log Emotion from the menu, to start a guided flow: a primary emotion, an optional secondary emotion and an optional self-care strategy, then a review before saving. While you choose, the view shows only the layers that step needs.
+- **Check-in reminders** – Schedules let you pick times and days for a journal prompt. Each reminder is a local notification with a "Log Emotions" action that opens the logging flow.
+- **Analytics** – An overview of streaks, check-in frequency, medicinal ratio and your dominant layer and phase, with detail views for self-care strategy use, time-of-day patterns and growth indicators. Analytics are calculated on the watch from your own journal, so they work offline and without cloud sync.
+- **Privacy-first storage** – On first launch, onboarding asks whether to keep entries on the watch only or also back them up to the cloud. Local-only is the default, and you can change it in Sync Settings.
+- **Learn the model** – An "About Archetypal Wavelength" screen explains the concepts in plain language, rendered from Markdown bundled with the app.
 
-- **Catalog delivery** – `build_catalog` aggregates layers, phases, curriculum entries, and strategies into a single payload, ordering phases consistently and attaching cache headers so clients can reuse responses. The watch reverses the layer list for presentation, keeps the server-provided phase order, and rewinds persisted selections when phase data changes.
-- **Journal system** – The `Journal` table stores the primary curriculum, optional secondary curriculum, and strategy identifiers alongside a timestamp and generated user ID. Router helpers validate references, eagerly hydrate relationships for every CRUD operation, and expose filtering by user, strategy, or date range.
-- **Offline behaviour** – `ContentViewModel` immediately applies any cached catalog, displays loading or retry UI states, and persists selected indices via `AppStorage`. `CatalogRepository` encodes cached payloads with their fetch timestamp, automatically evicting stale data or decoding failures before requesting a fresh copy.
+## How it works
+
+- **watchOS SwiftUI app** – `frontend/WavelengthWatch/WavelengthWatch.xcodeproj`. `WavelengthWatchApp` owns the app-wide state objects: `ContentViewModel` for catalog loading and browsing state, `FlowCoordinator` for the logging state machine, `NavigationViewModel`, `PresentationCoordinator`, and the sync and network services. A small design system (`DesignSystem/`) supplies color, spacing and type tokens, and uses Liquid Glass on watchOS 26 with an opaque fallback on earlier versions.
+- **Catalog delivery** – The backend's `/api/v1/catalog` endpoint aggregates layers, phases, curriculum entries and strategies into one payload with cache headers. `CatalogRepository` fetches a fresh copy whenever the backend is reachable and keeps the last good payload on disk in the app's Documents directory. When the backend can't be reached, the app serves that saved copy so browsing and analytics keep working.
+- **Local-first journal** – `JournalClient` writes every entry to an on-watch SQLite database first (`JournalDatabase` and `JournalRepository`, with versioned schema migrations). When cloud sync is on, entries also go into `JournalQueue`, and `JournalSyncService` uploads them to `/api/v1/journal` with idempotency keys, retry limits and automatic retry when the network returns. Sync Status shows what is still waiting to upload.
+- **FastAPI backend** – `backend/app.py` mounts routers under `/api/v1/` for catalog, layer, phase, curriculum, strategy, journal and analytics, plus a `/health` check. On startup it creates tables, seeds layers, phases, curriculum and strategies from the CSVs in `backend/tools/data/`, and clears expired idempotency records. It uses SQLite locally and Postgres when `DATABASE_URL` points at one. `railway.toml` holds the Railway deploy configuration.
+- **Configurable networking** – `AppConfiguration` reads `API_BASE_URL` and logs a warning when it still points at the placeholder host, so misconfigured builds are easy to spot.
 
 ## Repository Structure
 
-Use the detailed tree below to locate major components quickly when joining the project or pairing with an agent:
-
 ```text
 WavelengthWatch/
-├── backend/ — FastAPI + SQLModel service with routers, schemas, and CSV/JSON fixtures powering the curriculum and journal APIs.​
-│   ├── data/ — Source CSV/JSON catalogs bundled for backend seeding and the watch experience.
-│   ├── routers/ — Endpoint modules covering catalog, curriculum, journal, layer, phase, and strategy routes.
-│   └── tools/ — Utilities like CSV-to-JSON conversion and database seeding scripts used during setup and builds.
-├── frontend/ — watchOS SwiftUI project containing the main watch target, tests, and configuration docs for collaborators.
-│   └── WavelengthWatch/ — Contains the Xcode project, watch app sources, and related tests/resources.
-├── tests/ — Pytest suite validating backend configuration and each API surface area.​
-├── prompts/ — Product and process prompts that capture planning notes for AI-assisted development.
-│   └── claude-comm/ — Centralized Markdown notes authored by Claude or other agents for async communication.
-├── scripts/ — Automation helpers, including the CSV→JSON build script for bundling data with the app.​
-├── .github/workflows/ — Continuous integration workflows handling backend checks and automated reviews.
-├── README.md, XCODE_BUILD_SETUP.md — Contributor onboarding guide and Xcode build automation instructions.
-├── dev-setup.sh, pyproject.toml, mypy.ini, ruff.toml, pytest.ini — Repo-wide tooling bootstrap plus lint/type/test configuration defaults.
+├── backend/ — FastAPI + SQLModel service.
+│   ├── data/ — Source curriculum, header and strategy CSVs for the Wavelength content.
+│   ├── routers/ — Catalog, curriculum, journal, layer, phase, strategy and analytics endpoints.
+│   ├── services/ — Catalog aggregation.
+│   └── tools/ — Database seeding (with its seed CSVs in `tools/data/`) and CSV-to-JSON conversion.
+├── frontend/WavelengthWatch/ — Xcode project, watch app sources, unit and UI tests, and configuration notes.
+├── tests/ — Pytest suite for the backend.
+├── scripts/ — Helpers for backend checks, local API setup, CSV conversion, SwiftFormat and PR status.
+├── store-assets/ — App Store metadata, privacy policy and screenshot guidance.
+├── plan/, prompts/ — Planning documents and notes for AI-assisted development.
+├── graphify-out/ — Committed code knowledge graph.
+├── .github/workflows/ — CI, automated code review and graph refresh.
+└── dev-setup.sh, pyproject.toml, mypy.ini, ruff.toml, pytest.ini — Tooling bootstrap and lint, type and test configuration.
 ```
 
 ## Configuring the Watch API Base URL
 
-The watch target reads `API_BASE_URL` from `frontend/WavelengthWatch/WavelengthWatch Watch App/Resources/APIConfiguration.plist`. The default host intentionally points at `https://api.not-configured.local`, so the app refuses to talk to the network until you choose a real backend.
+The watch app looks for `API_BASE_URL` in this order:
 
-- **Simulator / local development** – Update the plist (or override it per build configuration) to `http://127.0.0.1:8000` or your tunnel before launching the watch app.
-- **Release builds / TestFlight** – Override the same key in **Build Settings → Info.plist Values** or check in configuration-specific plists so every build channel targets the correct environment.
-- `AppConfiguration` logs and asserts in debug builds when the placeholder host is still active, giving you an early warning about misconfiguration.
+1. The app's Info.plist (build-time configuration)
+2. `APIConfiguration-Local.plist` (local development, gitignored)
+3. `APIConfiguration.plist` in `frontend/WavelengthWatch/WavelengthWatch Watch App/Resources/`
+4. A placeholder host, `https://api.not-configured.local`, which can't reach any backend
 
-When the backend changes environment (e.g., staging vs. production), check in the plist change so other developers inherit the same defaults. See `frontend/WavelengthWatch/API_CONFIGURATION.md` for more operational notes.
+For local development, `bash scripts/setup-local-api.sh` creates `APIConfiguration-Local.plist` pointing at your Mac. See `LOCAL_DEVELOPMENT.md` for running against a physical watch and `frontend/WavelengthWatch/API_CONFIGURATION.md` for more on build channels.
 
 ## Getting Started
 
+Run `bash dev-setup.sh` from the repository root to create the Python virtual environment, install dependencies and pre-commit hooks, and install SwiftFormat if Homebrew is available.
+
 ### Frontend (watchOS)
-1. Open `frontend/WavelengthWatch/WavelengthWatch.xcodeproj` in Xcode 26.3 or newer (Xcode 16.4 still builds, but Liquid Glass APIs require the watchOS 26 SDK).
-2. Select an Apple Watch simulator (or paired device) as the run destination.
-3. Update `APIConfiguration.plist` with your backend URL, then press ▶ to build and run.
+1. Open `frontend/WavelengthWatch/WavelengthWatch.xcodeproj` in Xcode. Building with the watchOS 26 SDK enables Liquid Glass; earlier SDKs build with the fallback styling.
+2. Select an Apple Watch simulator or a paired device as the run destination.
+3. Configure `API_BASE_URL` as described above, then build and run.
 
 ### Backend (FastAPI)
-1. Create and activate a virtual environment, then install dependencies:
+1. If you skipped `dev-setup.sh`, create a virtual environment and install dependencies:
    ```bash
    python -m venv .venv
    source .venv/bin/activate
-   pip install --upgrade pip
-   pip install -r backend/requirements.txt
-   pip install -r backend/requirements-dev.txt
+   pip install -r backend/requirements.txt -r backend/requirements-dev.txt
    ```
-2. Start the API (from either the repository root or `backend/` directory):
+2. Start the API from the repository root:
    ```bash
    python -m uvicorn backend.app:app --reload
    ```
-   The server seeds its SQLite database on first run; re-run `python -m backend.tools.seed_data` if you need to repopulate tables manually.
-3. Visit http://127.0.0.1:8000/health to confirm the service is responding, or hit `/api/v1/catalog` to inspect the aggregated payload.
+   Add `--host 0.0.0.0` when a physical watch needs to reach it. The database seeds itself on startup; run `python -m backend.tools.seed_data` to repopulate it by hand.
+3. Visit http://127.0.0.1:8000/health to confirm the service is up, or `/api/v1/catalog` to see the aggregated payload.
 
 ### Tests
 
 **Backend (pytest)**:
 ```bash
 pytest
+./scripts/check-backend.sh   # lint, format, type checks and tests
 ```
 
 **Frontend (watchOS)**:
 ```bash
 cd frontend/WavelengthWatch
-./run-tests-individually.sh                    # Run all 12 test suites (optimized, ~1 min)
-./run-tests-individually.sh --individual       # Legacy mode (~12 min)
-./run-tests-individually.sh AppConfigurationTests  # Run specific suite
+./run-tests-individually.sh                        # all suites together on one simulator
+./run-tests-individually.sh AppConfigurationTests  # specific suite(s)
+./run-tests-individually.sh --individual           # each suite in its own run
 ```
 
-After fixing the `@StateObject` initialization bug (commit 3945b6a), all test suites can run together on a single simulator. The optimized mode is ~12x faster than individual execution. See `CLAUDE.md` for more testing details.
+See `CLAUDE.md` and `CONTRIBUTING.md` for more on testing and quality checks.
 
 ## Knowledge graph
 
 This repo maintains a [graphify](https://github.com/Graphify-Labs/graphify)
 knowledge graph in `graphify-out/` (committed) so the
 [adepthood](https://github.com/Geoffe-Ga/adepthood) hub can merge it into the
-ecosystem pan-graph. CI keeps it fresh on every push (AST-only, free) and
-refreshes the semantic layer weekly when an `ANTHROPIC_API_KEY` secret is
-configured — see `.github/workflows/graph-update.yml`.
+ecosystem pan-graph. CI refreshes the code layer on every push (AST-only, free)
+and the semantic layer weekly when an `ANTHROPIC_API_KEY` secret is configured;
+see `.github/workflows/graph-update.yml`.
 
 ```bash
-pip install graphifyy==0.9.17
+pip install graphifyy   # use the version pinned in graph-update.yml
 graphify query "which router serves curriculum entries"
-graphify update .   # after code changes; no API key needed
+graphify update .       # after code changes; no API key needed
 ```
