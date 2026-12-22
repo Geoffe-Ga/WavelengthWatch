@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy.engine import ScalarResult
 from sqlalchemy.orm import joinedload
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, select
@@ -34,7 +33,7 @@ def _base_query() -> SelectOfScalar[Curriculum]:
 
 def _get_curriculum_or_404(curriculum_id: int, session: Session) -> Curriculum:
     statement = _base_query().where(Curriculum.id == curriculum_id)
-    result = cast(ScalarResult[Curriculum], session.exec(statement))
+    result = session.exec(statement)
     curriculum = result.one_or_none()
     if curriculum is None:
         raise HTTPException(
@@ -83,7 +82,7 @@ def list_curriculum(
         clause = cast(ColumnElement[bool], Curriculum.dosage == dosage)
         statement = statement.where(clause)
     statement = statement.offset(offset).limit(limit)
-    result = cast(ScalarResult[Curriculum], session.exec(statement))
+    result = session.exec(statement)
     return [_serialize_curriculum(row) for row in result.all()]
 
 

@@ -9,7 +9,6 @@ from typing import Annotated, cast
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import desc
-from sqlalchemy.engine import ScalarResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 from sqlalchemy.sql.elements import ColumnElement
@@ -48,7 +47,7 @@ def _base_query() -> SelectOfScalar[Journal]:
 
 def _get_journal_or_404(journal_id: int, session: Session) -> Journal:
     statement = _base_query().where(Journal.id == journal_id)
-    result = cast(ScalarResult[Journal], session.exec(statement))
+    result = session.exec(statement)
     journal = result.one_or_none()
     if journal is None:
         raise HTTPException(
@@ -124,7 +123,7 @@ def _get_existing_journal_by_idempotency_key(
         IdempotencyRecord.idempotency_key == idempotency_key,
         IdempotencyRecord.user_id == user_id,
     )
-    result = cast(ScalarResult[IdempotencyRecord], session.exec(statement))
+    result = session.exec(statement)
     record = result.one_or_none()
 
     if record is None:
@@ -168,7 +167,7 @@ def cleanup_expired_idempotency_records(session: Session) -> None:
     statement = select(IdempotencyRecord).where(
         cast(ColumnElement[bool], IdempotencyRecord.expires_at <= now)
     )
-    result = cast(ScalarResult[IdempotencyRecord], session.exec(statement))
+    result = session.exec(statement)
     expired_records = result.all()
 
     for record in expired_records:
@@ -203,7 +202,7 @@ def list_journal_entries(
         clause = cast(ColumnElement[bool], Journal.created_at <= to)
         statement = statement.where(clause)
     statement = statement.offset(offset).limit(limit)
-    result = cast(ScalarResult[Journal], session.exec(statement))
+    result = session.exec(statement)
     return [_serialize_journal(row) for row in result.all()]
 
 
