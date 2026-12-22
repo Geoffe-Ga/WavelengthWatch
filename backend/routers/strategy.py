@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy.engine import ScalarResult
 from sqlalchemy.orm import joinedload
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, select
@@ -38,7 +37,7 @@ def _base_query() -> SelectOfScalar[Strategy]:
 
 def _get_strategy_or_404(strategy_id: int, session: Session) -> Strategy:
     statement = _base_query().where(Strategy.id == strategy_id)
-    result = cast(ScalarResult[Strategy], session.exec(statement))
+    result = session.exec(statement)
     strategy = result.one_or_none()
     if strategy is None:
         raise HTTPException(
@@ -92,7 +91,7 @@ def list_strategies(
         clause = cast(ColumnElement[bool], Strategy.phase_id == phase_id)
         statement = statement.where(clause)
     statement = statement.offset(offset).limit(limit)
-    result = cast(ScalarResult[Strategy], session.exec(statement))
+    result = session.exec(statement)
     return [_serialize_strategy(row) for row in result.all()]
 
 
