@@ -1,6 +1,6 @@
 fastapi>=0.111.0
 uvicorn[standard]>=0.30.0,<0.36.0
-pydantic>=2.7.0
+pydantic>=2.14.4
 sqlmodel>=0.0.24
 sqlalchemy>=2.0.4
 psycopg[binary]>=3.2.0
