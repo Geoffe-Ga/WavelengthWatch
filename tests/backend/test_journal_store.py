@@ -40,7 +40,7 @@ from backend.models import InitiatedBy
 
 NOW = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
 ISSUER = "https://clerk.example.com"
-NEW_TABLES = {"journal_account", "journal_change"}
+NEW_TABLES = {"journal_account", "journal_change", "journal_own_strategy"}
 ENTRY_A, ENTRY_B = uuid4(), uuid4()
 
 

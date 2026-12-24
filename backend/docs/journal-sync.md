@@ -75,6 +75,56 @@ When no answer arrives, send the same changes again. Nothing is stored twice.
 The last correction the server receives is the one that shows. A delete wins
 over everything, whenever it arrives.
 
+## Strategies someone added
+
+An entry that used one names it by `own_strategy_id`, never by the number that a
+watch made up, and leaves `strategy_id` empty. The names travel in the same
+request as the changes, beside them:
+
+```json
+{ "journal": "5e0a…", "cursor": 12, "changes": [], "strategies": [{
+    "own_strategy_id": "c41d…", "strategy_id": null,
+    "name": "Dog walk", "color": "Green", "phase_id": 2,
+    "created_at": "2026-12-20T15:30:15Z", "changed_at": "2026-12-21T15:30:15Z",
+    "archived": false
+}] }
+```
+
+- Send the ones that were added or changed on this device and still wait, or `[]`
+  for none, at most 500. Without `strategies` in the request, the answer says
+  nothing of them.
+- The answer has `strategies`, all of them as they stand, and
+  `rejected_strategies`, each with its `index` and `reason`. One that was sent and
+  isn't rejected waits no longer, unless it changed again since. Put the list in
+  place of the device's copy, and then put back on top whatever still waits or was
+  rejected, so that nothing is lost that the server doesn't have.
+- While `more` is true, leave `strategies` out of the next request: once is enough.
+- **After a restore (409), and before the first request in a new journal, every one
+  the device has waits again**, archived ones too. Mark them before anything else.
+  The list that comes back may be old or empty, and would otherwise replace them.
+- `changed_at` is when the person last changed it. The latest one shows, in
+  whatever order they arrive, so sending one again does no harm. Clocks differ, so
+  give a change the later of now and just after the `changed_at` it replaces. One
+  that was never changed, or from before the device kept this, has its
+  `created_at` here.
+- **Never leave out one that was removed. Send it with `archived` true**, which
+  holds for good on every device. It keeps its name until the journal is erased,
+  because an entry on any device may need it.
+- The first version that sends these must also **correct what went out before**.
+  Until then an entry with one of them went out without it, so send a `put` with a
+  new `change_id` and its `own_strategy_id` for each such entry. Do so for one that
+  still waits too: the server may have stored it, and its answer been lost.
+- For one that the app used to offer and the person kept, give its number in
+  `strategy_id`. Two watches may each have made an ID for it. The server keeps the
+  first, so match these by `strategy_id`. Entries go on naming them by `strategy_id`.
+  An `own_strategy_id` never comes to stand for another one.
+- `color` is a mode's, as in the catalog. A name may have 60 characters as a person
+  counts them. The server takes up to 480 code points, and makes any stretch of
+  white space one space.
+- The goblin reads and uses them, and may not change them.
+
+`GET /api/v2/journal/strategies` returns the same list, as `{ "strategies": [] }`.
+
 ## A rejected change
 
 The others in the request are still stored. Keep the change, show it, and don't
@@ -86,10 +136,13 @@ send it again as it is.
 | `bad_date` | Before 2020, or more than a day ahead |
 | `bad_offset` | Outside -720 to 840 minutes |
 | `unknown_feeling`, `unknown_strategy` | Not in the catalog. Retired strategies are |
-| `not_added_here` | The goblin may change only entries that it added |
+| `not_added_here` | The goblin may change only entries that it added, and no strategies |
 | `unknown_entry` | The goblin asked to delete an entry that isn't there |
 | `change_id_used` | That `change_id` belongs to another entry |
 | `journal_full` | 50,000 entries, deleted ones included, or four times as many changes. Deleting an entry that is there always fits |
+| `bad_name` | Empty, longer than 480 code points, or not something that can be shown |
+| `unknown_color`, `unknown_phase` | Not in the catalog |
+| `strategies_full` | 500 strategies, archived ones included. Changing one still fits |
 
 ## Other answers
 
@@ -100,7 +153,7 @@ send it again as it is.
 | 400, 422 | The request itself can't be read. Nothing was stored, and sending it again won't help |
 | 409 | The journal was put back from a backup. See below |
 | 410 | This device's copy is of another journal: it was erased, or someone else has signed in. Stop, and ask the person before sending anything |
-| 413 | More than 200 changes. Send fewer |
+| 413 | More than 200 changes or 500 strategies. Send fewer |
 | 500 | Nothing was stored. Tries again later |
 | 429, 503 | Waits as long as `Retry-After` says, then sends the same again |
 
@@ -168,9 +221,9 @@ both the server's tests and the watch's have to match them.
 
 `GET /api/v2/journal/export` returns what the server holds, as a file: `entries`
 as they stand, with each feeling's name, mode, phase and dosage and each
-strategy's name written out, and every one of the `changes`, with when it was
-received. Only the IDs that the server uses for the account itself are left out.
-At most five a minute, and then 429.
+strategy's name written out, someone's own too, every one of the `changes`, with
+when it was received, and `own_strategies`. Only the IDs that the server uses for
+the account itself are left out. At most five a minute, and then 429.
 
 `DELETE /api/v2/journal` removes the account and everything in it at once, and
 answers 204, also when there is nothing there. It can't be undone, so ask twice.

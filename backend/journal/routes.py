@@ -40,6 +40,7 @@ from .models import ChangeSource, JournalAccount
 from .schemas import (
     EntriesOut,
     OneEntryOut,
+    OwnStrategiesOut,
     SearchMoment,
     SyncIn,
     SyncOut,
@@ -59,6 +60,7 @@ from .store import (
     lock_account,
     open_account,
 )
+from .strategies import MOST_KEPT, store_strategies, strategies_out
 from .sync import store_changes
 
 API_V2_PREFIX = "/api/v2"
@@ -111,14 +113,17 @@ def sync(sent: SyncIn, caller: Writer, session: SessionDep, gate: Gate) -> SyncO
 
     limit = gate.settings.changes_per_sync
     if len(sent.changes) > limit:
-        raise HTTPException(
-            status.HTTP_413_CONTENT_TOO_LARGE, f"Send at most {limit} changes."
-        )
+        raise _too_many(f"Send at most {limit} changes.")
+    if len(sent.strategies or ()) > MOST_KEPT:
+        raise _too_many(f"Send at most {MOST_KEPT} strategies.")
     now = datetime.fromtimestamp(gate.clock(), UTC)
     account = _journal_for(sent, caller, session, now)
     try:
         if caller.source is ChangeSource.WATCH and _is_a_zone(sent.time_zone):
             lock_account(session, account.id).time_zone = sent.time_zone
+        rejected_strategies = store_strategies(
+            session, account.id, caller.source, sent.strategies or (), now
+        )
         outcome = store_changes(
             session,
             account.id,
@@ -139,8 +144,15 @@ def sync(sent: SyncIn, caller: Writer, session: SessionDep, gate: Gate) -> SyncO
         cursor=rows[:limit][-1].seq if rows else sent.cursor,
         more=len(rows) > limit,
     )
+    if sent.strategies is not None:
+        answer.strategies = strategies_out(session, account.id)
+        answer.rejected_strategies = rejected_strategies
     session.commit()
     return answer
+
+
+def _too_many(detail: str) -> HTTPException:
+    return HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail)
 
 
 @cache
@@ -254,6 +266,15 @@ def one_entry(entry_id: UUID, caller: Reader, session: SessionDep) -> OneEntryOu
     raise HTTPException(status.HTTP_404_NOT_FOUND, "There is no such entry.")
 
 
+@router.get("/strategies")
+def strategies(caller: Reader, session: SessionDep) -> OwnStrategiesOut:
+    """Return the strategies the person added or kept, archived ones too."""
+
+    account = _account(caller, session)
+    held = [] if account is None else strategies_out(session, account.id)
+    return OwnStrategiesOut(strategies=held)
+
+
 @router.get("/history")
 def history(
     caller: Reader,
@@ -295,6 +316,7 @@ def export(caller: Reader, session: SessionDep, gate: Gate) -> StreamingResponse
     if account is not None:
         head.kept_since, head.time_zone = account.created_at, account.time_zone
         changes = all_changes(session, account.id)
+        head.own_strategies = strategies_out(session, account.id)
     catalog = _catalog(session)
     # Everything is read. A slow download must not hold a database connection.
     session.close()

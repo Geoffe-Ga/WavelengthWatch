@@ -6,15 +6,16 @@ plain rows that were read at one moment.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import datetime
 from itertools import batched
+from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .history import Catalog
 from .models import ChangeKind, ChangeSource
-from .schemas import EntryWrittenOut, change_kept, written_out
+from .schemas import EntryWrittenOut, OwnStrategyOut, change_kept, written_out
 from .store import ChangeRow
 
 AT_A_TIME = 500
@@ -26,6 +27,7 @@ class ExportHead(BaseModel):
     exported_at: datetime
     kept_since: datetime | None = None
     time_zone: str | None = None
+    own_strategies: list[OwnStrategyOut] = Field(default_factory=list)
 
 
 def write_export(
@@ -35,7 +37,10 @@ def write_export(
 
     yield head.model_dump_json()[:-1]
     yield ',"entries":['
-    yield from _items(_entries(changes, catalog))
+    own_names: dict[UUID | None, str] = {
+        one.own_strategy_id: one.name for one in head.own_strategies
+    }
+    yield from _items(_entries(changes, catalog, own_names))
     yield '],"changes":['
     yield from _items(change_kept(row) for row in changes)
     yield "]}"
@@ -49,7 +54,9 @@ def _items(items: Iterable[BaseModel]) -> Iterator[str]:
 
 
 def _entries(
-    changes: Sequence[ChangeRow], catalog: Catalog
+    changes: Sequence[ChangeRow],
+    catalog: Catalog,
+    own_names: Mapping[UUID | None, str],
 ) -> Iterator[EntryWrittenOut]:
     """Yield each entry as it stands, newest check-in first."""
 
@@ -64,7 +71,7 @@ def _entries(
         latest.values(), key=lambda row: (row.created_at, row.seq), reverse=True
     )
     for row in newest_first:
-        yield written_out(row, added_by[row.entry_id], catalog)
+        yield written_out(row, added_by[row.entry_id], catalog, own_names)
 
 
 __all__ = ["ExportHead", "write_export"]
