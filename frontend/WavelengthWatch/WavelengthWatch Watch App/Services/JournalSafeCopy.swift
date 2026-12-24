@@ -28,6 +28,17 @@ enum JournalSafeCopy {
       .appendingPathComponent("\(name)-before-sync.sqlite").path
   }
 
+  /// Where a copy made now goes. The first copy is never replaced: an upgrade
+  /// that failed after it may already have tidied old values. Tries after that
+  /// share one other file, so they can't fill the watch.
+  static func nextPath(forDatabaseAt databasePath: String) -> String {
+    let first = path(forDatabaseAt: databasePath)
+    guard FileManager.default.fileExists(atPath: first) else { return first }
+    let retry = URL(fileURLWithPath: first)
+    let name = retry.deletingPathExtension().lastPathComponent
+    return retry.deletingLastPathComponent().appendingPathComponent("\(name)-retry.sqlite").path
+  }
+
   /// Copies the open database to `copyPath` and checks the result.
   ///
   /// The copy is built and checked under another name, so `copyPath` only ever

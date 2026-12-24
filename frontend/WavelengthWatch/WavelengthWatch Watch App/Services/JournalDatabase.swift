@@ -152,7 +152,7 @@ final class JournalDatabase {
     let columns = try entryColumnNames()
     guard !columns.isEmpty, !columns.contains("deleted_at") else { return }
     do {
-      try JournalSafeCopy.make(of: db, at: JournalSafeCopy.path(forDatabaseAt: databasePath))
+      try JournalSafeCopy.make(of: db, at: JournalSafeCopy.nextPath(forDatabaseAt: databasePath))
     } catch {
       upgradeFailureReason = error.localizedDescription
     }
@@ -374,6 +374,10 @@ final class JournalDatabase {
     }
     let reachedVersion = hasSyncColumns ? Self.schemaVersion : Self.schemaVersionBeforeSync
 
+    // Writing nothing when nothing changed matters when the upgrade failed for
+    // lack of space: this write would fail too, and hide the whole journal.
+    guard try storedVersions() != [reachedVersion] else { return }
+
     // Set the schema version by collapsing `schema_version` to a single
     // authoritative row. An older build's `INSERT OR IGNORE` could have left a
     // second row; a plain `UPDATE … SET version = N` then violates the `version`
@@ -389,6 +393,21 @@ final class JournalDatabase {
       sqlite3_free(errorMessage)
       throw JournalDatabaseError.failedToUpdate(message)
     }
+  }
+
+  /// Every row of `schema_version`; more than one is the damage in #451.
+  private func storedVersions() throws -> [Int] {
+    guard let db else { throw JournalDatabaseError.databaseNotOpen }
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(db, "SELECT version FROM schema_version", -1, &statement, nil) == SQLITE_OK else {
+      throw JournalDatabaseError.failedToQuery(String(cString: sqlite3_errmsg(db)))
+    }
+    defer { sqlite3_finalize(statement) }
+    var versions: [Int] = []
+    while sqlite3_step(statement) == SQLITE_ROW {
+      versions.append(Int(sqlite3_column_int64(statement, 0)))
+    }
+    return versions
   }
 
   /// Migrates from schema v1 to v2 (adds retry_count column).

@@ -171,14 +171,14 @@ struct JournalUpgradeTests {
   func upgradeIsRetried() throws {
     try withTemporaryDatabase { path in
       try EarlierJournal.create(version: 7, at: path)
-      let copyPath = try Self.blockCopy(forDatabaseAt: path)
+      let blockedPath = try Self.blockCopy(forDatabaseAt: path)
       let first = JournalDatabase(path: path)
       try first.open()
       try first.insert(LocalJournalEntry(
         createdAt: Date(timeIntervalSince1970: 1_768_000_000), userID: 1, curriculumID: 3
       ))
       first.close()
-      try FileManager.default.removeItem(atPath: copyPath)
+      try FileManager.default.removeItem(atPath: blockedPath)
 
       let second = JournalDatabase(path: path)
       try second.open()
@@ -186,7 +186,7 @@ struct JournalUpgradeTests {
 
       #expect(second.upgradeFailureReason == nil)
       #expect(try RawSQLite.value("SELECT version FROM schema_version", at: path) == "8")
-      #expect(try RawSQLite.value("SELECT COUNT(*) FROM journal_entry", at: copyPath) == "3")
+      #expect(try RawSQLite.value("SELECT COUNT(*) FROM journal_entry", at: JournalSafeCopy.path(forDatabaseAt: path)) == "3")
     }
   }
 
@@ -205,6 +205,50 @@ struct JournalUpgradeTests {
       #expect(database.upgradeFailureReason != nil)
       #expect(try !Self.columns(at: path).contains("utc_offset_minutes"))
       #expect(try RawSQLite.value("SELECT version FROM schema_version", at: path) == "7")
+      #expect(try database.fetchAll().count == 2)
+    }
+  }
+
+  @Test("a retry never replaces the first copy")
+  func retryKeepsTheFirstCopy() throws {
+    try withTemporaryDatabase { path in
+      try EarlierJournal.create(version: 4, at: path)
+      try RawSQLite.execute("UPDATE journal_entry SET entry_type = 'rest'", at: path)
+      try RawSQLite.execute("ALTER TABLE journal_entry ADD COLUMN source TEXT", at: path)
+      let first = JournalSafeCopy.path(forDatabaseAt: path)
+
+      for _ in 1 ... 3 {
+        let database = JournalDatabase(path: path)
+        try database.open()
+        #expect(database.upgradeFailureReason != nil)
+        database.close()
+        try RawSQLite.execute("DELETE FROM journal_entry WHERE server_id IS NULL", at: path)
+      }
+
+      let types = "SELECT entry_type FROM journal_entry"
+      #expect(try RawSQLite.rows(types, at: first) == [["rest"], ["rest"]])
+      let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
+      #expect(try Set(FileManager.default.contentsOfDirectory(atPath: directory)) == [
+        "journal.sqlite", "journal-before-sync.sqlite", "journal-before-sync-retry.sqlite",
+      ])
+    }
+  }
+
+  /// With no space left, a needless write would fail and hide the journal.
+  @Test("a failed upgrade doesn't rewrite a version that is already right")
+  func failedUpgradeLeavesTheVersionAlone() throws {
+    try withTemporaryDatabase { path in
+      try EarlierJournal.create(version: 7, at: path)
+      try RawSQLite.execute("""
+        ALTER TABLE journal_entry ADD COLUMN source TEXT;
+        CREATE TRIGGER no_rewrite BEFORE DELETE ON schema_version
+          BEGIN SELECT RAISE(ABORT, 'disk full'); END;
+      """, at: path)
+
+      let database = JournalDatabase(path: path)
+      try database.open()
+      defer { database.close() }
+      #expect(database.upgradeFailureReason != nil)
       #expect(try database.fetchAll().count == 2)
     }
   }
@@ -233,12 +277,16 @@ struct JournalUpgradeTests {
   func previousVersionStillWorks(version: Int) throws {
     try withTemporaryDatabase { path in
       try EarlierJournal.create(version: version, at: path)
+      let original = try RawSQLite.rows("SELECT * FROM journal_entry ORDER BY id", at: path)
       let upgraded = JournalDatabase(path: path)
       try upgraded.open()
       let before = try RawSQLite.rows("SELECT * FROM journal_entry ORDER BY id", at: path)
       upgraded.close()
 
-      // Exactly what version 7 runs when it opens, saves and updates.
+      // Version 7 reads `SELECT *` by position, so what it knew can't move.
+      #expect(before.map { Array($0.prefix(original[0].count)) } == original)
+
+      // What version 7 runs when it opens, saves and updates.
       try RawSQLite.execute(VersionSeven.open, at: path)
       try RawSQLite.execute(VersionSeven.insert, at: path)
       try RawSQLite.execute(VersionSeven.update, at: path)
@@ -275,12 +323,12 @@ struct JournalUpgradeTests {
 
   // MARK: - Helpers
 
-  /// Puts a folder where the copy goes, so it can't be put in place.
+  /// Puts a folder where the copy is built, so SQLite can't write it.
   @discardableResult
   private static func blockCopy(forDatabaseAt path: String) throws -> String {
-    let copyPath = JournalSafeCopy.path(forDatabaseAt: path)
-    try FileManager.default.createDirectory(atPath: copyPath, withIntermediateDirectories: false)
-    return copyPath
+    let blockedPath = JournalSafeCopy.path(forDatabaseAt: path) + ".partial"
+    try FileManager.default.createDirectory(atPath: blockedPath, withIntermediateDirectories: false)
+    return blockedPath
   }
 
   private static func columns(at path: String) throws -> Set<String> {
@@ -423,6 +471,15 @@ enum VersionSeven {
     INSERT INTO schema_version (version)
       SELECT 7
       WHERE NOT EXISTS (SELECT 1 FROM schema_version);
+    CREATE TABLE IF NOT EXISTS custom_strategy (
+      id INTEGER PRIMARY KEY,
+      uuid TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL,
+      phase_id INTEGER NOT NULL,
+      created_at REAL NOT NULL,
+      is_archived INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS journal_entry (
       id TEXT PRIMARY KEY,
       server_id INTEGER,
@@ -441,6 +498,16 @@ enum VersionSeven {
     INSERT INTO schema_version (version) VALUES (7);
     CREATE INDEX IF NOT EXISTS idx_journal_user_created
       ON journal_entry(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_journal_sync_status
+      ON journal_entry(sync_status);
+    CREATE INDEX IF NOT EXISTS idx_journal_curriculum
+      ON journal_entry(curriculum_id);
+    CREATE INDEX IF NOT EXISTS idx_journal_entry_type
+      ON journal_entry(entry_type);
+    CREATE INDEX IF NOT EXISTS idx_journal_strategy
+      ON journal_entry(strategy_id);
+    CREATE INDEX IF NOT EXISTS idx_journal_created_curriculum
+      ON journal_entry(created_at, curriculum_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_journal_server_id
       ON journal_entry(server_id) WHERE server_id IS NOT NULL;
   """
