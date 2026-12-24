@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from functools import cache
+from typing import Annotated, Any, TypeGuard
 from uuid import UUID
+from zoneinfo import ZoneInfo, available_timezones
 
 from fastapi import (
     APIRouter,
@@ -18,11 +20,13 @@ from fastapi import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from ..database import get_session
+from ..models import Curriculum, Dosage, Layer, Phase, Strategy
 from .auth import Caller, JournalGate, may_write, signed_in
-from .models import JournalAccount
+from .history import Catalog, CheckIn, EmptyHistory, History, Named, work_out
+from .models import ChangeSource, JournalAccount
 from .schemas import (
     EntriesOut,
     SearchMoment,
@@ -31,7 +35,14 @@ from .schemas import (
     change_out,
     entry_out,
 )
-from .store import Page, changes_after, current_entry, entries_page, entry_records
+from .store import (
+    Page,
+    changes_after,
+    current_check_ins,
+    current_entry,
+    entries_page,
+    entry_records,
+)
 from .sync import store_changes
 
 API_V2_PREFIX = "/api/v2"
@@ -89,6 +100,9 @@ def sync(sent: SyncIn, caller: Writer, session: SessionDep, gate: Gate) -> SyncO
         )
     account = session.get_one(JournalAccount, caller.account_id)
     _check_same_journal(sent, account)
+    if caller.source is ChangeSource.WATCH and _is_a_zone(sent.time_zone):
+        account.time_zone = sent.time_zone
+        session.add(account)
     outcome = store_changes(
         session,
         caller,
@@ -107,6 +121,21 @@ def sync(sent: SyncIn, caller: Writer, session: SessionDep, gate: Gate) -> SyncO
     )
     session.commit()
     return answer
+
+
+@cache
+def _zones() -> frozenset[str]:
+    """Name the zones that stand for a place, and UTC."""
+
+    return frozenset(
+        name for name in available_timezones() if "/" in name or name in ("UTC", "GMT")
+    )
+
+
+def _is_a_zone(name: str | None) -> TypeGuard[str]:
+    """Say whether this server knows a zone. A phone may know a newer one."""
+
+    return name in _zones()
 
 
 def _check_same_journal(sent: SyncIn, account: JournalAccount) -> None:
@@ -159,4 +188,56 @@ def entries(
             entry_out(row, records[row.entry_id].added_by) for row in rows[:limit]
         ],
         more=len(rows) > limit,
+    )
+
+
+@router.get("/history")
+def history(
+    caller: Reader,
+    session: SessionDep,
+    gate: Gate,
+    days: Annotated[int, Query(ge=7, le=730)] = 365,
+) -> History | EmptyHistory:
+    """Return the stats the watch app shows, over the last ``days`` days."""
+
+    account = session.get_one(JournalAccount, caller.account_id)
+    return work_out(
+        [CheckIn(*row) for row in current_check_ins(session, caller.account_id)],
+        _catalog(session),
+        ZoneInfo(account.time_zone),
+        account.time_zone,
+        datetime.fromtimestamp(gate.clock(), UTC),
+        days,
+    )
+
+
+def _catalog(session: Session) -> Catalog:
+    feelings = {
+        row.id: Named(
+            row.expression,
+            row.layer_id,
+            row.phase_id,
+            medicinal=row.dosage is Dosage.MEDICINAL,
+        )
+        for row in session.exec(select(Curriculum))
+        if row.id is not None
+    }
+    strategies = session.exec(select(Strategy)).all()
+    # The strategies sit in a layer of their own, which is not a mode.
+    not_modes = {row.layer_id for row in strategies}
+    layers = session.exec(select(Layer).order_by(col(Layer.id)))
+    phases = session.exec(select(Phase).order_by(col(Phase.id)))
+    return Catalog(
+        modes={
+            row.id: row.color
+            for row in layers
+            if row.id is not None and row.id not in not_modes
+        },
+        phases={row.id: row.name for row in phases if row.id is not None},
+        feelings=feelings,
+        strategies={
+            row.id: Named(row.strategy, row.color_layer_id, row.phase_id)
+            for row in strategies
+            if row.id is not None
+        },
     )

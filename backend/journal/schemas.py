@@ -106,6 +106,8 @@ class SyncIn(_Strict):
     """
 
     journal: UUID | None = None
+    # Where the person is, for check-ins that don't say how far from UTC.
+    time_zone: str | None = None
     cursor: Annotated[StrictInt, Field(ge=0, lt=2**31)] = 0
     changes: list[Any] = Field(default_factory=list)
 
