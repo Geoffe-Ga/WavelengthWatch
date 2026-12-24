@@ -148,8 +148,7 @@ struct CurriculumDetailView: View {
               ForEach(phase.strategies) { strategy in
                 StrategyCard(
                   strategy: strategy,
-                  color: color,
-                  phase: phase
+                  color: color
                 )
               }
             }

@@ -33,7 +33,8 @@ A journal is a list of changes that is only ever added to. A change is one of:
 - `created_at` is ISO 8601 with a `T` and a time zone. The server answers in UTC,
   with six digits after the second or none at all, so read both.
 - Leave `utc_offset_minutes` empty when it isn't known. Never guess it.
-- `curriculum_id` may be empty, for old check-ins that named no feeling.
+- `curriculum_id` may be empty: a strategy logged on its own names no feeling, and
+  neither do some old check-ins.
 
 ## Syncing
 

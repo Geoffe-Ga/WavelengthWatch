@@ -31,6 +31,29 @@ struct JournalUpgradeTests {
     }
   }
 
+  /// The first versions made a table in which the feeling can't be empty.
+  @Test("a strategy can be logged without a feeling, however old the journal", arguments: 1 ... 7)
+  func savesStrategyAlone(version: Int) throws {
+    try withTemporaryDatabase { path in
+      try EarlierJournal.create(version: version, at: path)
+      let before = try RawSQLite.rows(EarlierJournal.selectEntries(version: version), at: path)
+      let database = JournalDatabase(path: path)
+      try database.open()
+      defer { database.close() }
+      let entry = LocalJournalEntry(
+        createdAt: Date(timeIntervalSince1970: 1_767_900_000), userID: 1, curriculumID: nil,
+        secondaryCurriculumID: nil, strategyID: 56, initiatedBy: .self_initiated, entryType: .emotion
+      )
+      try database.insert(entry)
+
+      let saved = try #require(try database.fetch(id: entry.id))
+      #expect(saved.curriculumID == nil)
+      #expect(saved.strategyID == 56)
+      let after = try RawSQLite.rows(EarlierJournal.selectEntries(version: version), at: path)
+      #expect(after.filter(before.contains) == before, "the others are as they were")
+    }
+  }
+
   /// Columns added by an upgrade sit at the end of the table, not where a new
   /// database has them, so entries have to be read by name.
   @Test("the app reads back every field after the upgrade", arguments: 1 ... 7)

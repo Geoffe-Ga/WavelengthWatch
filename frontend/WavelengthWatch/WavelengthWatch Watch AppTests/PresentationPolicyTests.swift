@@ -16,8 +16,7 @@ struct PresentationPolicyTests {
       alertTitle: "Log Strategy",
       message: "Would you like to log \"Deep Breathing\"?",
       action: .strategy(
-        strategy: CatalogStrategyModel(id: 1, strategy: "Deep Breathing", color: "Blue"),
-        curriculumID: 1
+        strategy: CatalogStrategyModel(id: 1, strategy: "Deep Breathing", color: "Blue")
       )
     ))
   }

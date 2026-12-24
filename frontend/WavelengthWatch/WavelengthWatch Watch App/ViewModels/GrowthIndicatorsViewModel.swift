@@ -83,7 +83,7 @@ final class GrowthIndicatorsViewModel: ObservableObject {
   func loadGrowthIndicators(startDate: Date, endDate: Date) async {
     state = .loading
 
-    if syncSettings.cloudSyncEnabled {
+    if syncSettings.cloudSyncEnabled, journalRepository?.hasEntryWithoutFeeling() != true {
       await loadWithBackendFallback(startDate: startDate, endDate: endDate)
     } else {
       await loadFromLocalOnly(startDate: startDate, endDate: endDate)

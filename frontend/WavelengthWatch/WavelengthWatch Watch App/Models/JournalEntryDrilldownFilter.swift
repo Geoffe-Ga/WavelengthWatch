@@ -11,6 +11,9 @@ enum JournalEntryDrilldownFilter: Equatable {
   /// Entries whose `strategyID` matches the given ID.
   case byStrategy(strategyId: Int, name: String)
 
+  /// Entries that used one of a phase's strategies, with or without a feeling.
+  case byStrategies(ids: Set<Int>, phaseName: String)
+
   /// Entries whose primary curriculum belongs to the given phase.
   /// Resolved via a curriculum → phase lookup provided by the caller.
   case byPhase(phaseId: Int, name: String)
@@ -28,7 +31,7 @@ enum JournalEntryDrilldownFilter: Equatable {
   var title: String {
     switch self {
     case let .byStrategy(_, name): "Uses of \(name)"
-    case let .byPhase(_, name): "\(name) Entries"
+    case let .byStrategies(_, name), let .byPhase(_, name): "\(name) Entries"
     case let .byLayer(_, name): "\(name) Mode Entries"
     case let .byCurriculum(_, expression): "Entries: \(expression)"
     case let .byHour(hour): "Entries at \(HourFormatter.display(hour))"
@@ -53,6 +56,8 @@ enum JournalEntryDrilldownFilter: Equatable {
     switch self {
     case let .byStrategy(strategyId, _):
       return entry.strategyID == strategyId
+    case let .byStrategies(ids, _):
+      return entry.strategyID.map(ids.contains) ?? false
     case let .byPhase(phaseId, _):
       guard let cid = entry.curriculumID, let mapped = curriculumPhaseById[cid] else {
         return false

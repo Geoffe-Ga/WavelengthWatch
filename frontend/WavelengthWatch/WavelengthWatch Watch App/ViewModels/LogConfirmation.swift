@@ -27,11 +27,9 @@ struct LogConfirmationRequest: Equatable {
   enum Action: Equatable {
     /// Log a curriculum entry (`CurriculumCard`).
     case curriculum(entry: CatalogCurriculumEntryModel)
-    /// Log a strategy against a curriculum id (`StrategyCard`,
-    /// `StrategyListView`). `curriculumID` is nil when no curriculum entry
-    /// is available to log against — valid only inside the
-    /// strategy-selection flow.
-    case strategy(strategy: CatalogStrategyModel, curriculumID: Int?)
+    /// Log a strategy (`StrategyCard`, `StrategyListView`). Outside the
+    /// strategy-selection flow nobody chose a feeling, so none is saved.
+    case strategy(strategy: CatalogStrategyModel)
   }
 }
 
@@ -72,11 +70,11 @@ struct LogConfirmationHandler {
         // and render feedback from the result.
         await viewModel.journal(curriculumID: entry.id)
       }
-    case let .strategy(strategy, curriculumID):
+    case let .strategy(strategy):
       if flowCoordinator.currentStep == .selectingStrategy {
         flowCoordinator.captureStrategy(strategy)
-      } else if let curriculumID {
-        await viewModel.journal(curriculumID: curriculumID, strategyID: strategy.id)
+      } else {
+        await viewModel.journal(curriculumID: nil, strategyID: strategy.id)
       }
     }
   }

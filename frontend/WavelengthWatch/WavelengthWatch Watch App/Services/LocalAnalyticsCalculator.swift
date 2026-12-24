@@ -130,8 +130,8 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
       )
     }
 
-    // Filter to emotion entries only (exclude REST entries)
-    let emotionEntries = entries.filter { $0.entryType == .emotion }
+    // A strategy logged on its own has no feeling
+    let emotionEntries = entries.filter { $0.curriculumID != nil }
 
     let totalEntries = entries.count
 
@@ -210,8 +210,8 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
       )
     }
 
-    // Filter to emotion entries only (exclude REST entries)
-    let emotionEntries = entries.filter { $0.entryType == .emotion }
+    // A strategy logged on its own has no feeling
+    let emotionEntries = entries.filter { $0.curriculumID != nil }
 
     guard !emotionEntries.isEmpty else {
       return EmotionalLandscape(
@@ -465,8 +465,8 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
       )
     }
 
-    // Filter to emotion entries only (exclude REST entries)
-    let emotionEntries = entries.filter { $0.entryType == .emotion }
+    // A strategy logged on its own has no feeling
+    let emotionEntries = entries.filter { $0.curriculumID != nil }
 
     guard !emotionEntries.isEmpty else {
       return GrowthIndicators(
@@ -628,6 +628,9 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
     let currentEntries = entries.filter { $0.createdAt >= currentStart && $0.createdAt <= currentEnd }
     let prevEntries = entries.filter { $0.createdAt >= prevStart && $0.createdAt < prevEnd }
 
+    // Without feelings there is nothing that could have shifted.
+    guard currentEntries.contains(where: { $0.curriculumID != nil }) else { return 0 }
+
     let currentRatio = calculateMedicinalRatio(entries: currentEntries)
     let prevRatio = calculateMedicinalRatio(entries: prevEntries)
 
@@ -638,8 +641,8 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
   private func getDominantLayerAndPhase(entries: [LocalJournalEntry]) -> (Int?, Int?) {
     guard !entries.isEmpty else { return (nil, nil) }
 
-    // Filter to emotion entries only (exclude REST entries)
-    let emotionEntries = entries.filter { $0.entryType == .emotion }
+    // A strategy logged on its own has no feeling
+    let emotionEntries = entries.filter { $0.curriculumID != nil }
 
     guard !emotionEntries.isEmpty else { return (nil, nil) }
 

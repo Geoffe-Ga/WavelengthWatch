@@ -57,6 +57,11 @@ struct StrategyUsageView: View {
     let strategies: [TopStrategyItem]
     let diversityScore: Double
     let totalEntries: Int
+
+    /// The entries these figures come from.
+    var entries: JournalEntryDrilldownFilter {
+      .byStrategies(ids: Set(strategies.map(\.strategyId)), phaseName: phaseName)
+    }
   }
 
   var phaseGroups: [ResolvedPhaseGroup] {
@@ -119,7 +124,7 @@ private struct PhaseStrategyCardView: View {
       if let context = drilldownContext {
         NavigationLink {
           JournalEntryListView(
-            filter: .byPhase(phaseId: group.phaseId, name: group.phaseName),
+            filter: group.entries,
             journalRepository: context.journalRepository,
             catalog: context.catalog
           )

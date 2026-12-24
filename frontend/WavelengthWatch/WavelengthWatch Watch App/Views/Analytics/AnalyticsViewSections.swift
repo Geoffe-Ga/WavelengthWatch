@@ -178,11 +178,13 @@ extension AnalyticsView {
           value: "\(overview.strategiesUsed)"
         )
 
-        quickStatRow(
-          icon: "arrow.triangle.branch",
-          label: "With Secondary Emotion",
-          value: String(format: "%.0f%%", overview.secondaryEmotionsPct * 100)
-        )
+        if overview.hasFeelings {
+          quickStatRow(
+            icon: "arrow.triangle.branch",
+            label: "With Secondary Emotion",
+            value: String(format: "%.0f%%", overview.secondaryEmotionsPct * 100)
+          )
+        }
       }
       .padding(12)
       .background(

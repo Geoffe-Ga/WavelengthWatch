@@ -72,7 +72,7 @@ enum JournalError: Error, Equatable {
 protocol JournalClientProtocol {
   @discardableResult
   func submit(
-    curriculumID: Int,
+    curriculumID: Int?,
     secondaryCurriculumID: Int?,
     strategyID: Int?,
     initiatedBy: InitiatedBy
@@ -90,7 +90,7 @@ protocol JournalClientProtocol {
 ///
 /// ## Local-First Behavior
 /// 1. Creates LocalJournalEntry and saves to repository (always)
-/// 2. If cloudSyncEnabled, attempts backend sync with an idempotency key
+/// 2. If cloudSyncEnabled and the entry has a feeling, attempts backend sync with an idempotency key
 /// 3. Updates local entry with sync status and server ID
 /// 4. Returns the local entry (with or without successful sync)
 ///
@@ -150,7 +150,7 @@ final class JournalClient: JournalClientProtocol {
 
   @discardableResult
   func submit(
-    curriculumID: Int,
+    curriculumID: Int?,
     secondaryCurriculumID: Int?,
     strategyID: Int?,
     initiatedBy: InitiatedBy = .self_initiated
@@ -190,7 +190,8 @@ final class JournalClient: JournalClientProtocol {
     try repository.save(entry)
     didSave?()
 
-    guard syncSettings.cloudSyncEnabled else {
+    // The old upload's server turns down an entry without a feeling.
+    guard syncSettings.cloudSyncEnabled, entry.curriculumID != nil else {
       return entry
     }
 

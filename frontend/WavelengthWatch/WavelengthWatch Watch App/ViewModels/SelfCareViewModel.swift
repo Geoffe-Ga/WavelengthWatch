@@ -86,7 +86,7 @@ final class SelfCareViewModel: ObservableObject {
   func loadSelfCare(limit: Int) async {
     state = .loading
 
-    if syncSettings.cloudSyncEnabled, !usesLocalDataOnly {
+    if syncSettings.cloudSyncEnabled, !usesLocalDataOnly, journalRepository?.hasEntryWithoutFeeling() != true {
       await loadWithBackendFallback(limit: limit)
     } else {
       await loadFromLocalOnly(limit: limit)
