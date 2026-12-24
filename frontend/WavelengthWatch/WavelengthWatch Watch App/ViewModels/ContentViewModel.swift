@@ -69,6 +69,10 @@ final class ContentViewModel: ObservableObject {
   /// on-device (#457 RCA).
   let journalStorageFailureReason: String?
 
+  /// Why the journal couldn't be prepared for sync, when it couldn't. Entries
+  /// are safe and logging works as before; the menu says so.
+  let journalUpgradeFailureReason: String?
+
   /// Returns layers filtered according to the current filter mode.
   ///
   /// The filtered layers change based on `layerFilterMode`:
@@ -100,7 +104,8 @@ final class ContentViewModel: ObservableObject {
     initialLayerIndex: Int = 0,
     initialPhaseIndex: Int = 0,
     journalStorageIsEphemeral: Bool = false,
-    journalStorageFailureReason: String? = nil
+    journalStorageFailureReason: String? = nil,
+    journalUpgradeFailureReason: String? = nil
   ) {
     self.catalogRepository = catalogRepository
     self.journalRepository = journalRepository
@@ -110,6 +115,7 @@ final class ContentViewModel: ObservableObject {
     self.selectedPhaseIndex = initialPhaseIndex
     self.journalStorageIsEphemeral = journalStorageIsEphemeral
     self.journalStorageFailureReason = journalStorageFailureReason
+    self.journalUpgradeFailureReason = journalUpgradeFailureReason
   }
 
   @MainActor

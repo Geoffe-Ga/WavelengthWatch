@@ -109,6 +109,7 @@ final class JournalClient: JournalClientProtocol {
   private let syncSettings: SyncSettings
   private let queue: JournalQueueProtocol?
   private let dateProvider: () -> Date
+  private let timeZoneProvider: () -> TimeZone
   private let userDefaults: UserDefaults
   private let userDefaultsKey = "com.wavelengthwatch.userIdentifier"
 
@@ -118,6 +119,7 @@ final class JournalClient: JournalClientProtocol {
     syncSettings: SyncSettings,
     queue: JournalQueueProtocol? = nil,
     dateProvider: @escaping () -> Date = Date.init,
+    timeZoneProvider: @escaping () -> TimeZone = { .current },
     userDefaults: UserDefaults = .standard
   ) {
     self.apiClient = apiClient
@@ -125,6 +127,7 @@ final class JournalClient: JournalClientProtocol {
     self.syncSettings = syncSettings
     self.queue = queue
     self.dateProvider = dateProvider
+    self.timeZoneProvider = timeZoneProvider
     self.userDefaults = userDefaults
   }
 
@@ -150,14 +153,16 @@ final class JournalClient: JournalClientProtocol {
     strategyID: Int?,
     initiatedBy: InitiatedBy = .self_initiated
   ) async throws -> LocalJournalEntry {
+    let createdAt = dateProvider()
     let entry = LocalJournalEntry(
-      createdAt: dateProvider(),
+      createdAt: createdAt,
       userID: numericUserIdentifier(),
       curriculumID: curriculumID,
       secondaryCurriculumID: secondaryCurriculumID,
       strategyID: strategyID,
       initiatedBy: initiatedBy,
-      entryType: .emotion
+      entryType: .emotion,
+      utcOffsetMinutes: timeZoneProvider().secondsFromGMT(for: createdAt) / 60
     )
 
     let payload = JournalPayload(
