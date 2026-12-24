@@ -61,6 +61,7 @@ ALL_SUITES=(
   "CustomStrategyStoreTests"
   "OwnStrategiesTests"
   "SyncSettingsTests"
+  "SyncSettingsViewTests"
   "MysticalJournalIconTests"
   "LayerFilterModeTests"
   "EmotionSummaryCardTests"

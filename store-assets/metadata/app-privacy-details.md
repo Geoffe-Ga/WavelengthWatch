@@ -4,7 +4,7 @@ Apple requires a structured privacy disclosure in App Store Connect
 (App Privacy → Data Types). This document lists every field and the exact
 answer to enter.
 
-**Last reviewed**: 2026-04-21
+**Last reviewed**: 2026-12-24
 **Driven by**: Issue [#271](https://github.com/Geoffe-Ga/WavelengthWatch/issues/271)
 
 ---
@@ -118,7 +118,7 @@ WavelengthWatch handles this as follows:
 |------------|-------------|
 | Delete on-device entries | Implemented — via Settings → Delete All Entries. |
 | Delete cloud-synced entries | v1.0 scope: user disables cloud sync, then contacts `support@wavelengthwatch.app` to request deletion; backend team removes entries within 30 days. Self-service deletion tracked as a follow-on issue for v1.1. |
-| Export entries | v1.0 scope: manual export via the `/api/v1/journal` endpoint for cloud-sync users. Local-only users retain the SQLite database, which is replaced by a proper export in v1.1 (see Epic #244). |
+| Export entries | v1.0 scope: cloud-sync users ask for a copy at `support@wavelengthwatch.app`. Local-only users retain the SQLite database, which is replaced by a proper export in v1.1 (see Epic #244). |
 | Account deletion | No account exists. Deleting the app removes the local database; the pseudo-user ID is regenerated if the app is reinstalled. |
 
 Document these limitations in the privacy policy so the App Review team can

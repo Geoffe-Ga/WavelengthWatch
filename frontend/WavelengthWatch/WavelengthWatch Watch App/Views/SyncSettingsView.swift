@@ -17,6 +17,9 @@ struct SyncSettingsView: View {
   @ObservedObject var viewModel: SyncSettingsViewModel
   @Environment(\.dismiss) private var dismiss
 
+  static let whoseEntries =
+    "Entries are sent with a random number made by this app, not your name or Apple ID. They're used to show you your own history."
+
   /// Accent for the active mode: blue when cloud sync is on, green when
   /// the journal stays local-only.
   private var accent: Color {
@@ -60,7 +63,7 @@ struct SyncSettingsView: View {
             icon: "lock.fill",
             color: WLColorTokens.syncAccent,
             title: "Your Data",
-            description: "Entries are associated with your device ID, not your Apple ID. Data is used for anonymized analytics aggregation."
+            description: Self.whoseEntries
           )
         } else {
           privacyExplanation(

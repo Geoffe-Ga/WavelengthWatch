@@ -160,6 +160,19 @@ struct SyncSettingsTests {
   }
 }
 
+// MARK: - SyncSettingsView Tests
+
+@MainActor
+struct SyncSettingsViewTests {
+  /// Neither was ever true of the app.
+  @Test func claimsNoDeviceIDAndNoAnonymousStatistics() {
+    let words = SyncSettingsView.whoseEntries.lowercased()
+    #expect(!words.contains("device id"))
+    #expect(!words.contains("anonymi"))
+    #expect(!words.contains("aggregat"))
+  }
+}
+
 // MARK: - SyncSettingsViewModel Tests
 
 @MainActor

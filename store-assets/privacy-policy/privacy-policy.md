@@ -1,7 +1,7 @@
 # WavelengthWatch Privacy Policy
 
 **Effective date**: *Set to the App Store approval date before publishing.*
-**Last updated**: 2026-04-21
+**Last updated**: 2026-12-24
 **Canonical URL**: `https://wavelengthwatch.app/privacy`
 
 WavelengthWatch is designed to be a private, offline-first journal for your
@@ -98,9 +98,8 @@ jurisdictions:
 
 Regardless of where you live, you may:
 
-- **Access** — Export journal data by turning cloud sync on and querying the
-  `/api/v1/journal` endpoint for your pseudo-user UUID. (A first-party
-  export UI is planned for v1.1.)
+- **Access** — Email `support@wavelengthwatch.app` for a copy of your
+  cloud-synced entries.
 - **Correct** — Re-log or delete individual entries inside the app.
 - **Delete** — Tap **Settings → Delete All Entries** to remove all on-device
   data. To delete cloud-synced entries, turn cloud sync off and email
