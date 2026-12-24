@@ -85,6 +85,25 @@ struct JournalUpgradeTests {
     }
   }
 
+  @Test("what an interrupted copy left behind doesn't get in the way")
+  func leftoversAreReplaced() throws {
+    try withTemporaryDatabase { path in
+      try EarlierJournal.create(version: 7, at: path)
+      let copyPath = JournalSafeCopy.path(forDatabaseAt: path)
+      for leftover in [".partial", ".partial-journal"] {
+        try Data("half a file".utf8).write(to: URL(fileURLWithPath: copyPath + leftover))
+      }
+
+      let database = JournalDatabase(path: path)
+      try database.open()
+      defer { database.close() }
+
+      #expect(database.upgradeFailureReason == nil)
+      #expect(try RawSQLite.value("SELECT COUNT(*) FROM journal_entry", at: copyPath) == "2")
+      #expect(!FileManager.default.fileExists(atPath: copyPath + ".partial"))
+    }
+  }
+
   @Test("the copy is made once and stays")
   func copyStays() throws {
     try withTemporaryDatabase { path in
