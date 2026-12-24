@@ -19,12 +19,22 @@ from fastapi import (
     status,
 )
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
+from sqlalchemy.exc import NoResultFound
 from sqlmodel import Session, col, select
 
 from ..database import get_session
 from ..models import Curriculum, Dosage, Layer, Phase, Strategy
-from .auth import Caller, JournalGate, may_write, signed_in
+from .auth import (
+    Caller,
+    JournalGate,
+    may_erase,
+    may_write,
+    signed_in,
+    too_many_requests,
+)
+from .export import ExportHead, write_export
 from .history import Catalog, CheckIn, EmptyHistory, History, Named, work_out
 from .models import ChangeSource, JournalAccount
 from .schemas import (
@@ -36,12 +46,17 @@ from .schemas import (
     entry_out,
 )
 from .store import (
+    ChangeRow,
     Page,
+    all_changes,
     changes_after,
     current_check_ins,
     current_entry,
     entries_page,
     entry_records,
+    erase_account,
+    lock_account,
+    open_account,
 )
 from .sync import store_changes
 
@@ -98,19 +113,23 @@ def sync(sent: SyncIn, caller: Writer, session: SessionDep, gate: Gate) -> SyncO
         raise HTTPException(
             status.HTTP_413_CONTENT_TOO_LARGE, f"Send at most {limit} changes."
         )
-    account = session.get_one(JournalAccount, caller.account_id)
-    _check_same_journal(sent, account)
-    if caller.source is ChangeSource.WATCH and _is_a_zone(sent.time_zone):
-        account.time_zone = sent.time_zone
-        session.add(account)
-    outcome = store_changes(
-        session,
-        caller,
-        sent.changes,
-        datetime.fromtimestamp(gate.clock(), UTC),
-        gate.settings.entries_per_account,
-    )
-    rows = changes_after(session, caller.account_id, sent.cursor, limit + 1)
+    now = datetime.fromtimestamp(gate.clock(), UTC)
+    account = _journal_for(sent, caller, session, now)
+    try:
+        if caller.source is ChangeSource.WATCH and _is_a_zone(sent.time_zone):
+            lock_account(session, account.id).time_zone = sent.time_zone
+        outcome = store_changes(
+            session,
+            account.id,
+            caller.source,
+            sent.changes,
+            now,
+            gate.settings.entries_per_account,
+        )
+    except NoResultFound:
+        # Another device erased the journal while this one waited its turn.
+        raise _gone() from None
+    rows = changes_after(session, account.id, sent.cursor, limit + 1)
     answer = SyncOut(
         journal=account.journal_id,
         accepted=outcome.accepted,
@@ -138,22 +157,43 @@ def _is_a_zone(name: str | None) -> TypeGuard[str]:
     return name in _zones()
 
 
-def _check_same_journal(sent: SyncIn, account: JournalAccount) -> None:
-    """Stop a device whose copy came from a journal other than this one."""
+def _gone() -> HTTPException:
+    return HTTPException(
+        status.HTTP_410_GONE,
+        "This device's copy is of a journal that isn't here: it was erased, or it "
+        "is someone else's.",
+    )
 
+
+def _read_again() -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        "This journal was put back from a backup. Read it again from the start.",
+    )
+
+
+def _journal_for(
+    sent: SyncIn, caller: Caller, session: Session, now: datetime
+) -> JournalAccount:
+    """Return the caller's journal, or stop a device whose copy isn't of it.
+
+    A journal is made only for a device that has never had one. Otherwise a
+    watch left in a drawer would bring back an account that someone erased.
+    """
+
+    account = None
+    if caller.account_id is not None:
+        account = session.get(JournalAccount, caller.account_id)
+    if account is None:
+        if sent.journal is not None or sent.cursor > 0:
+            raise _gone()
+        return open_account(session, caller.issuer, caller.subject, now)
     known = sent.journal == account.journal_id
-    if sent.journal is not None and not known and account.restored_at is None:
-        raise HTTPException(
-            status.HTTP_410_GONE,
-            "This device's copy is of a journal that isn't here: it was erased, "
-            "or it is someone else's.",
-        )
-    ahead = sent.cursor > (account.last_seq if known else 0)
-    if ahead or (sent.journal is not None and not known):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "This journal was put back from a backup. Read it again from the start.",
-        )
+    if sent.journal is not None and not known:
+        raise _gone() if account.restored_at is None else _read_again()
+    if sent.cursor > (account.last_seq if known else 0):
+        raise _read_again()
+    return account
 
 
 @router.get("/entries")
@@ -171,21 +211,25 @@ def entries(
     page before this one.
     """
 
-    last_seen = None
+    account_id, last_seen = caller.account_id, None
     if before is not None:
-        last_seen = current_entry(session, caller.account_id, before)
+        if account_id is not None:
+            last_seen = current_entry(session, account_id, before)
         if last_seen is None:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, "There is no such entry to go on from."
             )
+    if account_id is None:
+        return EntriesOut(entries=[], more=False)
     page = Page(limit + 1, start=start, end=end, before=last_seen)
-    rows = entries_page(session, caller.account_id, page)
-    records = entry_records(
-        session, caller.account_id, [row.entry_id for row in rows[:limit]]
-    )
+    rows = entries_page(session, account_id, page)
+    records = entry_records(session, account_id, [row.entry_id for row in rows[:limit]])
     return EntriesOut(
         entries=[
-            entry_out(row, records[row.entry_id].added_by) for row in rows[:limit]
+            entry_out(row, records[row.entry_id].added_by)
+            for row in rows[:limit]
+            # Unless the journal was erased since the line above.
+            if row.entry_id in records
         ],
         more=len(rows) > limit,
     )
@@ -200,15 +244,58 @@ def history(
 ) -> History | EmptyHistory:
     """Return the stats the watch app shows, over the last ``days`` days."""
 
-    account = session.get_one(JournalAccount, caller.account_id)
+    account = _account(caller, session)
+    if account is None:
+        return EmptyHistory(time_zone="UTC")
     return work_out(
-        [CheckIn(*row) for row in current_check_ins(session, caller.account_id)],
+        [CheckIn(*row) for row in current_check_ins(session, account.id)],
         _catalog(session),
         ZoneInfo(account.time_zone),
         account.time_zone,
         datetime.fromtimestamp(gate.clock(), UTC),
         days,
     )
+
+
+def _account(caller: Caller, session: Session) -> JournalAccount | None:
+    if caller.account_id is None:
+        return None
+    return session.get(JournalAccount, caller.account_id)
+
+
+@router.get("/export")
+def export(caller: Reader, session: SessionDep, gate: Gate) -> StreamingResponse:
+    """Return everything the server holds about someone's journal, as a file."""
+
+    wait = gate.exports.seconds_to_wait(caller.subject, gate.ticks())
+    if wait:
+        raise too_many_requests(wait)
+    account = _account(caller, session)
+    head = ExportHead(exported_at=datetime.fromtimestamp(gate.clock(), UTC))
+    changes: list[ChangeRow] = []
+    if account is not None:
+        head.kept_since, head.time_zone = account.created_at, account.time_zone
+        changes = all_changes(session, account.id)
+    catalog = _catalog(session)
+    # Everything is read. A slow download must not hold a database connection.
+    session.close()
+    return StreamingResponse(
+        write_export(head, changes, catalog),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="journal.json"'},
+    )
+
+
+@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+def erase(
+    caller: Annotated[Caller, Depends(may_erase)], session: SessionDep
+) -> Response:
+    """Remove someone's journal and account at once and for good."""
+
+    if caller.account_id is not None:
+        erase_account(session, caller.account_id)
+        session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _catalog(session: Session) -> Catalog:

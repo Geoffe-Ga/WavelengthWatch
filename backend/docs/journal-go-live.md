@@ -74,6 +74,16 @@ ID. Each device is then told to read its journal again (see
 UPDATE journal_account SET journal_id = gen_random_uuid(), restored_at = now();
 ```
 
+**A backup still holds journals that people erased after it was made.** Before
+replacing a database that can still be read, list its accounts, and remove from
+the restored copy every account that is not on the list:
+
+```sql
+SELECT id FROM journal_account;
+```
+
+Delete every backup within 30 days, so that erased means erased.
+
 ## The watch's own copy
 
 In Xcode, open **Window > Devices and Simulators**, choose the watch, select

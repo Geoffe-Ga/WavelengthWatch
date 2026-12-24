@@ -12,7 +12,6 @@ from pydantic import ValidationError
 from sqlmodel import Session, col, select
 
 from ..models import Curriculum, Strategy
-from .auth import Caller
 from .models import ChangeSource, JournalAccount
 from .schemas import (
     EARLIEST,
@@ -54,7 +53,8 @@ class _Catalog:
 
 def store_changes(
     session: Session,
-    caller: Caller,
+    account_id: UUID,
+    source: ChangeSource,
     raw_changes: Sequence[Any],
     now: datetime,
     entries_allowed: int,
@@ -66,8 +66,8 @@ def store_changes(
     if not changes:
         return outcome
     catalog = _catalog(session, [change for _, change in changes])
-    account = lock_account(session, caller.account_id)
-    batch = _Batch(session, account, caller.source, now, entries_allowed)
+    account = lock_account(session, account_id)
+    batch = _Batch(session, account, source, now, entries_allowed)
     batch.records = entry_records(
         session, account.id, {change.entry_id for _, change in changes}
     )
@@ -171,13 +171,13 @@ class _Batch:
         """Store a change that is new, or say why it can't be."""
 
         record = self.records.get(change.entry_id)
-        reason = self._refusal(change, record)
-        if reason is not None:
-            return reason
         if record is not None and record.deleted:
             # A delete wins over anything that comes later. What it said is not
             # kept either, because the person asked for it to be gone.
             return None
+        reason = self._refusal(change, record)
+        if reason is not None:
+            return reason
         add_change(
             self._session, self._account, change.stored_from(self._source), self._now
         )

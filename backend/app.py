@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,6 +14,7 @@ from sqlmodel import Session
 from . import database
 from .access import require_public_route
 from .journal.auth import JournalGate
+from .journal.cleanup import clean_up_daily
 from .journal.routes import router as signed_in_journal
 from .journal.settings import journal_is_on, load_journal_settings
 from .logging_config import configure_logging
@@ -71,7 +73,15 @@ def create_application() -> FastAPI:
             from .routers.journal import cleanup_expired_idempotency_records
 
             cleanup_expired_idempotency_records(session)
+        cleaning = None
+        if journal_is_on():
+            clock = app.state.journal_gate.clock
+            cleaning = asyncio.create_task(
+                clean_up_daily(lambda: database.engine, clock)
+            )
         yield
+        if cleaning is not None:
+            cleaning.cancel()
 
     application = FastAPI(
         title="WavelengthWatch API", version="1.0.0", lifespan=lifespan

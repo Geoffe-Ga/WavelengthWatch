@@ -12,9 +12,11 @@ from datetime import datetime
 from typing import NamedTuple
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, case, distinct, func, or_
+from sqlalchemy import and_, case, delete, distinct, func, or_
+from sqlalchemy import select as core_select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
@@ -74,13 +76,9 @@ def open_account(
 ) -> JournalAccount:
     """Return the account for this sign-in, making it the first time."""
 
-    account = find_account(session, issuer, subject)
-    if account is None:
-        # Another request may make it at the same moment. Saying so here, and
-        # not failing, keeps the sign-in's ID out of the database's error log.
+    # Another request may make the account at the same moment, or erase it.
+    while (account := find_account(session, issuer, subject)) is None:
         _insert_account(session, issuer, subject, now)
-        account = find_account(session, issuer, subject)
-    assert account is not None
     return account
 
 
@@ -180,6 +178,36 @@ def changes_after(
         .order_by(col(JournalChange.seq))
         .limit(limit)
     ).all()
+
+
+class ChangeRow(NamedTuple):
+    """One change, as plain values."""
+
+    seq: int
+    change_id: UUID
+    entry_id: UUID
+    kind: ChangeKind
+    source: ChangeSource
+    created_at: datetime | None
+    utc_offset_minutes: int | None
+    curriculum_id: int | None
+    secondary_curriculum_id: int | None
+    strategy_id: int | None
+    own_strategy_id: UUID | None
+    initiated_by: InitiatedBy | None
+    received_at: datetime
+
+
+def all_changes(session: Session, account_id: UUID) -> list[ChangeRow]:
+    """Return every change the account holds, in order."""
+
+    columns = JournalTable.metadata.tables["journal_change"].columns
+    query = (
+        core_select(*(columns[name] for name in ChangeRow._fields))
+        .where(columns["account_id"] == account_id)
+        .order_by(columns["seq"])
+    )
+    return [ChangeRow._make(row) for row in session.connection().execute(query)]
 
 
 def current_entries(session: Session, account_id: UUID) -> Sequence[JournalChange]:
@@ -318,6 +346,61 @@ def entry_records(
     return records
 
 
+def erase_account(session: Session, account_id: UUID) -> None:
+    """Remove an account and everything in its journal. This can't be undone."""
+
+    # Waits for a sync that is under way, so that it can't add to what is gone.
+    held = select(JournalAccount.id).where(JournalAccount.id == account_id)
+    session.exec(held.with_for_update()).first()
+    connection = session.connection()
+    connection.execute(
+        delete(JournalChange).where(col(JournalChange.account_id) == account_id)
+    )
+    connection.execute(
+        delete(JournalAccount).where(col(JournalAccount.id) == account_id)
+    )
+
+
+def accounts_to_clean(session: Session, before: datetime) -> Sequence[UUID]:
+    """Return the accounts that hold a delete received before a moment."""
+
+    return session.exec(
+        select(JournalChange.account_id)
+        .where(
+            col(JournalChange.kind) == ChangeKind.DELETE,
+            JournalChange.received_at < before,
+        )
+        .distinct()
+    ).all()
+
+
+def forget_deleted(session: Session, account_id: UUID, before: datetime) -> int:
+    """Remove what an account's deleted entries said, a while after the delete.
+
+    The delete itself stays: random IDs, where it came from and a date. Without
+    it, a correction from a device that has been away for months would bring the
+    entry back.
+    """
+
+    # Take turns with a sync or an erase of the same journal.
+    held = select(JournalAccount.id).where(JournalAccount.id == account_id)
+    session.exec(held.with_for_update()).first()
+    deleted = aliased(JournalChange)
+    gone = select(deleted.entry_id).where(
+        deleted.account_id == account_id,
+        col(deleted.kind) == ChangeKind.DELETE,
+        deleted.received_at < before,
+    )
+    result = session.connection().execute(
+        delete(JournalChange).where(
+            col(JournalChange.account_id) == account_id,
+            col(JournalChange.kind) == ChangeKind.PUT,
+            col(JournalChange.entry_id).in_(gone),
+        )
+    )
+    return result.rowcount
+
+
 def count_entries(session: Session, account_id: UUID) -> int:
     """Return how many entries the account has ever held, deleted ones included."""
 
@@ -329,11 +412,14 @@ def count_entries(session: Session, account_id: UUID) -> int:
 
 
 __all__ = [
+    "ChangeRow",
     "Delete",
     "EntryRecord",
     "Page",
     "Put",
+    "accounts_to_clean",
     "add_change",
+    "all_changes",
     "CheckInRow",
     "changes_after",
     "count_entries",
@@ -343,7 +429,9 @@ __all__ = [
     "current_entry",
     "entries_page",
     "entry_records",
+    "erase_account",
     "find_account",
+    "forget_deleted",
     "lock_account",
     "open_account",
     "stored_among",
