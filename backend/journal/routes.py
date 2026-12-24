@@ -219,12 +219,15 @@ def entries(
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, "There is no such entry to go on from."
             )
-    if account_id is None:
-        return EntriesOut(entries=[], more=False)
+    account = _account(caller, session)
+    if account_id is None or account is None:
+        return EntriesOut(time_zone=None, entries=[], more=False)
+    time_zone = account.time_zone
     page = Page(limit + 1, start=start, end=end, before=last_seen)
     rows = entries_page(session, account_id, page)
     records = entry_records(session, account_id, [row.entry_id for row in rows[:limit]])
     return EntriesOut(
+        time_zone=time_zone,
         entries=[
             entry_out(row, records[row.entry_id].added_by)
             for row in rows[:limit]

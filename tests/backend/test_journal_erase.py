@@ -21,7 +21,6 @@ from journal_api import (
     B,
     C,
     delete,
-    entries,
     feelings,
     moment_ago,
     put,
@@ -129,7 +128,7 @@ def test_a_list_read_while_the_journal_goes_is_empty(
     sync(api, put(A))
     monkeypatch.setattr("backend.journal.routes.entry_records", lambda *_: {})
 
-    assert entries(api) == {"entries": [], "more": False}
+    assert feelings(api) == []
 
 
 def test_a_first_sync_makes_the_account_even_when_another_was_just_erased(
@@ -165,7 +164,7 @@ def test_someone_who_erased_may_start_again(api: TestClient) -> None:
 
 
 def test_looking_makes_no_account(api: TestClient) -> None:
-    assert entries(api) == {"entries": [], "more": False}
+    assert feelings(api) == []
     assert _export(api)["entries"] == []
     assert api.get(f"{URL}/history", headers=WATCH).json()["empty"] is True
     assert _kept() == (0, 0)

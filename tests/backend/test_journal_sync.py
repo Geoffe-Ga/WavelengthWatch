@@ -470,6 +470,14 @@ def test_the_list_is_newest_first_in_pages(api: TestClient) -> None:
     assert seen == [5, 3, 2, 4, 1]
 
 
+def test_the_list_says_which_zone_to_read_it_in(api: TestClient) -> None:
+    assert entries(api)["time_zone"] is None
+    sync(api, put(A), who=GOBLIN)
+    assert entries(api)["time_zone"] == "UTC"
+    sync(api, time_zone="America/Los_Angeles")
+    assert entries(api, GOBLIN)["time_zone"] == "America/Los_Angeles"
+
+
 def test_the_list_takes_a_stretch_of_time(api: TestClient) -> None:
     sync(
         api,
