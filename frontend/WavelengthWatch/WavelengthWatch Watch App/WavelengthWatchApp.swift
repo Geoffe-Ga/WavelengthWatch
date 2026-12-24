@@ -40,6 +40,8 @@ struct WavelengthWatch_Watch_AppApp: App {
   @StateObject private var accountViewModel: AccountViewModel
   @StateObject private var presentationCoordinator = PresentationCoordinator()
 
+  @Environment(\.scenePhase) private var scenePhase
+
   private let journalClient: JournalClientProtocol
   private let journalRepository: JournalRepositoryProtocol
   private let catalogRepository: CatalogRepositoryProtocol
@@ -104,6 +106,9 @@ struct WavelengthWatch_Watch_AppApp: App {
       .environmentObject(accountViewModel)
       .environmentObject(notificationDelegate)
       .environmentObject(presentationCoordinator)
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { accountViewModel.journalSync?.syncSoon() }
     }
   }
 }

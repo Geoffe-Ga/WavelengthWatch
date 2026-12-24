@@ -66,7 +66,7 @@ final class JournalDatabase {
   private(set) var upgradeFailureReason: String?
 
   /// Whether `journal_entry` has the columns that v8 adds.
-  private var hasSyncColumns = false
+  private(set) var hasSyncColumns = false
 
   /// SQLite database pointer.
   private(set) var db: OpaquePointer?
@@ -666,7 +666,7 @@ final class JournalDatabase {
   func fetchAll() throws -> [LocalJournalEntry] {
     guard let db else { throw JournalDatabaseError.databaseNotOpen }
 
-    let sql = "SELECT \(entryColumns) FROM journal_entry ORDER BY created_at DESC"
+    let sql = "SELECT \(entryColumns) FROM journal_entry WHERE \(isKept) ORDER BY created_at DESC"
 
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -693,7 +693,7 @@ final class JournalDatabase {
   func fetchByStatus(_ status: SyncStatus) throws -> [LocalJournalEntry] {
     guard let db else { throw JournalDatabaseError.databaseNotOpen }
 
-    let sql = "SELECT \(entryColumns) FROM journal_entry WHERE sync_status = ? ORDER BY created_at DESC"
+    let sql = "SELECT \(entryColumns) FROM journal_entry WHERE sync_status = ? AND \(isKept) ORDER BY created_at DESC"
 
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -729,7 +729,7 @@ final class JournalDatabase {
 
     let sql = """
       SELECT \(entryColumns) FROM journal_entry
-      WHERE created_at >= ? AND created_at <= ?
+      WHERE created_at >= ? AND created_at <= ? AND \(isKept)
       ORDER BY created_at DESC
     """
 
@@ -800,7 +800,7 @@ final class JournalDatabase {
   func fetch(id: UUID) throws -> LocalJournalEntry? {
     guard let db else { throw JournalDatabaseError.databaseNotOpen }
 
-    let sql = "SELECT \(entryColumns) FROM journal_entry WHERE id = ?"
+    let sql = "SELECT \(entryColumns) FROM journal_entry WHERE id = ? AND \(isKept)"
 
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -825,7 +825,7 @@ final class JournalDatabase {
   func count() throws -> Int {
     guard let db else { throw JournalDatabaseError.databaseNotOpen }
 
-    let sql = "SELECT COUNT(*) FROM journal_entry"
+    let sql = "SELECT COUNT(*) FROM journal_entry WHERE \(isKept)"
 
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -839,6 +839,11 @@ final class JournalDatabase {
     }
 
     return Int(sqlite3_column_int64(statement, 0))
+  }
+
+  /// Leaves out entries deleted elsewhere, whose rows are kept.
+  private var isKept: String {
+    hasSyncColumns ? "deleted_at IS NULL" : "1"
   }
 
   /// The columns `parseEntry` reads, in its order.
@@ -884,10 +889,10 @@ final class JournalDatabase {
     let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(statement, Int32(createdAtCol)))
     let userID = Int(sqlite3_column_int64(statement, Int32(userIdCol)))
 
-    // curriculum_id is now optional (can be NULL for REST entries)
-    let curriculumID = sqlite3_column_type(statement, Int32(curriculumIdCol)) != SQLITE_NULL
-      ? Int(sqlite3_column_int64(statement, Int32(curriculumIdCol)))
-      : nil
+    // curriculum_id is now optional (can be NULL for REST entries). Tables from
+    // before v3 can't hold NULL there, so sync writes 0, which no feeling has.
+    let storedCurriculumID = Int(sqlite3_column_int64(statement, Int32(curriculumIdCol)))
+    let curriculumID = storedCurriculumID == 0 ? nil : storedCurriculumID
 
     // Unrecognized initiated_by reads as self-initiated rather than failing the
     // whole fetch (#472), mirroring entry_type / sync_status resilience.

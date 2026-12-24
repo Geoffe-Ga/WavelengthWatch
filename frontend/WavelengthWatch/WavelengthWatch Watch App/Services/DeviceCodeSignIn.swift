@@ -69,7 +69,9 @@ actor DeviceCodeSignIn: SignIn {
   /// Which `start()` is the latest, so an older one can't clear its code.
   private var attempt = 0
   private var metadata: Metadata?
-  private var renewal: Task<Tokens, Error>?
+  /// The renewal under way, and the refresh token it is spending. One left
+  /// over from before a sign-out doesn't match the tokens held now.
+  private var renewal: (refreshToken: String, task: Task<Tokens, Error>)?
   private var listeners: [UUID: AsyncStream<SignInState>.Continuation] = [:]
 
   init(
@@ -194,8 +196,10 @@ actor DeviceCodeSignIn: SignIn {
 
   func currentToken() async throws -> String {
     try load()
-    if let renewal { return try await current(renewal.value) }
     guard let tokens = record?.tokens else { throw SignInError.notSignedIn }
+    if let renewal, renewal.refreshToken == tokens.refresh {
+      return try await current(renewal.task.value)
+    }
     if isUnsaved { try saveRecord() }
     if tokens.expiresAt.timeIntervalSince(now()) > Self.renewalMargin {
       return tokens.access
@@ -207,7 +211,7 @@ actor DeviceCodeSignIn: SignIn {
         try await self.renew(using: tokens.refresh)
       }
     }
-    renewal = task
+    renewal = (tokens.refresh, task)
     return try await current(task.value)
   }
 
@@ -218,7 +222,9 @@ actor DeviceCodeSignIn: SignIn {
   }
 
   private func renew(using refreshToken: String) async throws -> Tokens {
-    defer { renewal = nil }
+    defer {
+      if renewal?.refreshToken == refreshToken { renewal = nil }
+    }
     let answer: TokenAnswer
     do {
       answer = try await post(loadMetadata().tokenEndpoint, [
@@ -252,7 +258,7 @@ actor DeviceCodeSignIn: SignIn {
   func signOut() async {
     try? load()
     var refreshToken = record?.tokens?.refresh
-    let renewal = renewal
+    let renewal = renewal?.refreshToken == refreshToken ? renewal?.task : nil
     record = nil
     isUnsaved = false
     isLoaded = true

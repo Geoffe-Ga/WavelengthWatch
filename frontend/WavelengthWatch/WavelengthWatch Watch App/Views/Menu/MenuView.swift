@@ -57,32 +57,8 @@ struct MenuView: View {
         NavigationLink(destination: AccountView()) {
           Label(accountTitle, systemImage: "person.crop.circle")
         }
-      }
-
-      NavigationLink(destination: SyncSettingsView(viewModel: syncSettingsViewModel)) {
-        Label("Sync Settings", systemImage: "arrow.triangle.2.circlepath")
-      }
-
-      NavigationLink(destination: SyncStatusView(
-        queue: journalQueue,
-        syncService: syncService,
-        networkMonitor: networkMonitor
-      )) {
-        HStack {
-          Label("Sync Status", systemImage: "icloud.and.arrow.up")
-          Spacer()
-          if journalQueue.pendingCount > 0 {
-            Text("\(journalQueue.pendingCount)")
-              .font(.caption2.monospacedDigit())
-              .foregroundColor(.yellow)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(
-                Capsule().fill(Color.yellow.opacity(0.2))
-              )
-              .accessibilityLabel("\(journalQueue.pendingCount) entries waiting to sync")
-          }
-        }
+      } else {
+        oldSync
       }
 
       NavigationLink(destination: ConceptExplainerView()) {
@@ -100,6 +76,36 @@ struct MenuView: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text("Navigate to any emotion and tap to log it.")
+    }
+  }
+
+  /// The sync that signing in replaces.
+  @ViewBuilder
+  private var oldSync: some View {
+    NavigationLink(destination: SyncSettingsView(viewModel: syncSettingsViewModel)) {
+      Label("Sync Settings", systemImage: "arrow.triangle.2.circlepath")
+    }
+
+    NavigationLink(destination: SyncStatusView(
+      queue: journalQueue,
+      syncService: syncService,
+      networkMonitor: networkMonitor
+    )) {
+      HStack {
+        Label("Sync Status", systemImage: "icloud.and.arrow.up")
+        Spacer()
+        if journalQueue.pendingCount > 0 {
+          Text("\(journalQueue.pendingCount)")
+            .font(.caption2.monospacedDigit())
+            .foregroundColor(.yellow)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+              Capsule().fill(Color.yellow.opacity(0.2))
+            )
+            .accessibilityLabel("\(journalQueue.pendingCount) entries waiting to sync")
+        }
+      }
     }
   }
 }

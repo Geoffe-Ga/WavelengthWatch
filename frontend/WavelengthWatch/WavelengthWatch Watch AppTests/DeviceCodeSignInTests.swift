@@ -303,6 +303,32 @@ struct DeviceCodeSignInTests {
     #expect(world.store.data == nil)
     #expect(await world.service.forms(to: "/revoke").map { $0["token"] } == ["refresh-2"])
   }
+
+  @Test("a renewal from before a sign-out doesn't get in the way of the next sign-in", .timeLimit(.minutes(1)))
+  func signsInAgainDuringAnOldRenewal() async throws {
+    let world = try await World.signedIn()
+    await world.service.holdTokens()
+    world.clock.advance(3600)
+    let signIn = world.signIn()
+    let caller = Task { try await signIn.currentToken() }
+    await world.service.waitUntilHolding()
+    var states = await signIn.states().makeAsyncIterator()
+    _ = await states.next()
+    let signingOut = Task { await signIn.signOut() }
+    #expect(await states.next() == .signedOut)
+
+    // Only the renewal already waiting stays held.
+    await world.service.stopHoldingNewRequests()
+    await world.service.answerTokens([.tokens(5), .tokens(6)])
+    try await signIn.start()
+    #expect(try await signIn.currentToken() == "access-5")
+
+    await world.service.releaseTokens()
+    await signingOut.value
+    await #expect(throws: SignInError.notSignedIn) { try await caller.value }
+    #expect(try await signIn.currentToken() == "access-5")
+    #expect(await world.service.forms(to: "/revoke").map { $0["token"] } == ["refresh-6"])
+  }
 }
 
 /// Uses the simulator's real Keychain, under a name of its own.
@@ -487,6 +513,8 @@ private actor FakeService: SignInTransport {
   func waitUntilHolding() async {
     if held.isEmpty { await withCheckedContinuation { watchers.append($0) } }
   }
+
+  func stopHoldingNewRequests() { isHolding = false }
 
   func releaseTokens() {
     isHolding = false

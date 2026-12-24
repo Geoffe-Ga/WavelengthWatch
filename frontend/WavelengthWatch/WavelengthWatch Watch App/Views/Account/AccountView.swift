@@ -13,6 +13,11 @@ struct AccountView: View {
         Text("Everything works without an account. Your entries stay on this watch.")
           .font(.footnote)
           .foregroundStyle(WLColorTokens.secondaryText)
+        if account.journalSync != nil {
+          Text("Once you sign in, every entry is also kept in your account.")
+            .font(.footnote)
+            .foregroundStyle(WLColorTokens.secondaryText)
+        }
         signInButton("Sign in")
       case let .needsSignIn(person):
         Text("Your sign-in ended. Your entries are still on this watch.")
@@ -22,6 +27,7 @@ struct AccountView: View {
         signInButton("Sign in again")
       case let .signedIn(person):
         name(of: person)
+        if let sync = account.journalSync { JournalSyncSection(sync: sync) }
         Button("Sign out", role: .destructive) { isConfirmingSignOut = true }
       }
     }

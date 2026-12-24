@@ -112,6 +112,8 @@ final class JournalClient: JournalClientProtocol {
   private let timeZoneProvider: () -> TimeZone
   private let userDefaults: UserDefaults
   private let userDefaultsKey = "com.wavelengthwatch.userIdentifier"
+  /// Called after each entry is saved on the watch.
+  var didSave: (() -> Void)?
 
   init(
     apiClient: APIClientProtocol,
@@ -140,7 +142,7 @@ final class JournalClient: JournalClientProtocol {
     return identifier
   }
 
-  private func numericUserIdentifier() -> Int {
+  func numericUserIdentifier() -> Int {
     let identifier = storedUserIdentifier().replacingOccurrences(of: "-", with: "")
     let prefix = identifier.prefix(12)
     return Int(prefix, radix: 16) ?? 0
@@ -186,6 +188,7 @@ final class JournalClient: JournalClientProtocol {
   ) async throws -> LocalJournalEntry {
     var entry = entry
     try repository.save(entry)
+    didSave?()
 
     guard syncSettings.cloudSyncEnabled else {
       return entry

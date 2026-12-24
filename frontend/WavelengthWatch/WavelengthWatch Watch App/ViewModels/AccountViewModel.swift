@@ -10,11 +10,15 @@ final class AccountViewModel: ObservableObject {
   /// False while the app has no sign-in client, which hides the account.
   var isAvailable: Bool { signIn != nil }
 
+  /// Nil when there is no account, or the journal can't be synced.
+  let journalSync: JournalSync?
+
   private let signIn: SignIn?
   private var observation: Task<Void, Never>?
 
-  init(signIn: SignIn?) {
+  init(signIn: SignIn?, journalSync: JournalSync? = nil) {
     self.signIn = signIn
+    self.journalSync = journalSync
     guard let signIn else { return }
     self.observation = Task { [weak self] in
       for await state in await signIn.states() {

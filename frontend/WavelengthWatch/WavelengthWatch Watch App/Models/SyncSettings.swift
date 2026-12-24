@@ -40,13 +40,26 @@ final class SyncSettings {
   /// UserDefaults key for tracking onboarding completion.
   static let onboardingCompletedKey = "com.wavelengthwatch.onboardingCompleted"
 
+  /// Whether this app can sign someone in, whose journal then syncs through
+  /// `JournalSync` instead.
+  private static let appHasAccounts = AppConfiguration().signIn != nil
+
   private let persistence: SyncSettingsPersisting
+  private let isReplaced: Bool
 
   /// Creates a SyncSettings instance with the specified persistence layer.
   ///
-  /// - Parameter persistence: Storage backend (defaults to UserDefaults.standard)
-  init(persistence: SyncSettingsPersisting = UserDefaults.standard) {
+  /// - Parameters:
+  ///   - persistence: Storage backend
+  ///   - isReplaced: Whether signing in has taken over from this kind of sync
+  init(persistence: SyncSettingsPersisting, isReplaced: Bool = false) {
     self.persistence = persistence
+    self.isReplaced = isReplaced
+  }
+
+  /// The settings this app runs with.
+  convenience init() {
+    self.init(persistence: UserDefaults.standard, isReplaced: Self.appHasAccounts)
   }
 
   /// Whether cloud sync is enabled.
@@ -54,9 +67,10 @@ final class SyncSettings {
   /// When `true`, journal entries are synced to the backend server.
   /// When `false`, entries remain local-only.
   ///
-  /// Default: `false` (privacy-first design)
+  /// Default: `false` (privacy-first design), and always `false` once signing
+  /// in has taken over. The stored choice stays, for going back a version.
   var cloudSyncEnabled: Bool {
-    get { persistence.bool(forKey: Self.cloudSyncEnabledKey) }
+    get { !isReplaced && persistence.bool(forKey: Self.cloudSyncEnabledKey) }
     set { persistence.set(newValue, forKey: Self.cloudSyncEnabledKey) }
   }
 
