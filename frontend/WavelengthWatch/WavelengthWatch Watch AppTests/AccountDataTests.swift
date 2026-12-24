@@ -10,17 +10,20 @@ private actor PretendAccountData: AccountDataTransport {
   private var failure: (any Error)?
   private var losesAnswer = false
   private var beforeErasing: (@Sendable () async -> Void)?
+  private var beforeDownloading: (@Sendable () async -> Void)?
 
   init(journal: PretendServer) { self.journal = journal }
 
   func fail(with error: any Error) { failure = error }
   func recover() { (failure, losesAnswer) = (nil, false) }
   func loseAnswer() { losesAnswer = true }
+  func runBeforeDownloading(_ work: @escaping @Sendable () async -> Void) { beforeDownloading = work }
   func runBeforeErasing(_ work: @escaping @Sendable () async -> Void) { beforeErasing = work }
 
   func download(token: String, to file: URL) async throws {
     #expect(token == "token")
     downloads += 1
+    await beforeDownloading?()
     if let failure { throw failure }
     try Data("{}".utf8).write(to: file, options: .withoutOverwriting)
   }
@@ -76,8 +79,6 @@ struct AccountDataTests {
     #expect(setting.account.erasure == .erased(entriesHere: 3))
     #expect(await setting.watch.server.log.isEmpty)
     #expect(await setting.watch.signIn.state == .signedOut)
-    setting.account.leaveErasure()
-    #expect(setting.account.erasure == .idle)
     #expect(try setting.watch.database.fetchAll() == before)
   }
 
@@ -120,17 +121,72 @@ struct AccountDataTests {
     await setting.account.eraseData()
     #expect(await setting.server.erasures == 1)
     #expect(setting.account.erasure == .erased(entriesHere: nil))
-    setting.account.eraseEntriesHere()
+    await setting.account.eraseEntriesHere()
     #expect(try setting.watch.database.count() == 3)
-    #expect(try !setting.watch.store.isGone())
+    #expect(try setting.watch.store.presence() == .there)
     #expect(try setting.watch.store.accountID() == "user_1")
   }
 
-  @Test("with nothing on this watch, there is nothing to ask")
+  @Test("with nothing on this watch, there is nothing to ask, and the next sign-in just works")
   func emptyWatch() async throws {
     let setting = try Setting()
+    try await setting.watch.sync.sync()
     await setting.account.eraseData()
     #expect(setting.account.erasure == .erased(entriesHere: nil))
+    await setting.watch.signIn.become(Watch.signedIn("user_2"))
+    try setting.watch.log()
+    try await setting.watch.sync.sync(isAsked: true)
+    #expect(setting.watch.sync.counts == .init(total: 1, stored: 1))
+  }
+
+  @Test("what an earlier erase came to can't erase anything after the next sign-in")
+  func staleErasure() async throws {
+    let setting = try Setting()
+    try setting.watch.log(3)
+    await setting.account.eraseData()
+    await setting.watch.signIn.become(Watch.signedIn("user_2"))
+    await setting.account.eraseEntriesHere()
+    #expect(try setting.watch.database.count() == 3)
+    setting.account.prepareErasure()
+    #expect(setting.account.erasure == .idle)
+  }
+
+  @Test("only the account that was signed in at the yes is erased", .timeLimit(.minutes(1)))
+  func switchedMeanwhile() async throws {
+    let setting = try Setting()
+    let (watch, account) = (setting.watch, setting.account)
+    let gate = Gate()
+    await watch.server.run { await gate.pass() }
+    let syncing = Task { try await watch.sync.sync() }
+    await gate.waitForArrival()
+    let erasing = Task { await account.eraseData() }
+    while !watch.sync.isStopped {
+      await Task.yield()
+    }
+    await watch.signIn.become(Watch.signedIn("user_2"))
+    await gate.open()
+    try await syncing.value
+    await erasing.value
+    #expect(account.erasure == .failed(.notAllowed))
+    #expect(await setting.server.erasures == 0)
+  }
+
+  @Test("an erase without an answer, before the first sync, isn't followed by a new journal")
+  func lostAnswerBeforeFirstSync() async throws {
+    let setting = try Setting()
+    try setting.watch.log(3)
+    await setting.server.loseAnswer()
+    await setting.account.eraseData()
+    try await setting.watch.sync.sync(isAsked: true)
+    #expect(setting.watch.sync.status == .maybeGone)
+    #expect(await setting.watch.server.requests.isEmpty)
+
+    // A clear no puts it back.
+    await setting.server.recover()
+    await setting.server.fail(with: AccountDataError.notAllowed)
+    await setting.account.eraseData()
+    try await setting.watch.sync.sync(isAsked: true)
+    #expect(setting.watch.sync.counts == .init(total: 3, stored: 3))
   }
 
   @Test("when the server doesn't say it is gone, the person stays signed in and nothing changes")
@@ -145,10 +201,10 @@ struct AccountDataTests {
       await setting.server.fail(with: error)
       await setting.account.eraseData()
       #expect(setting.account.erasure == .failed(shown))
-      setting.account.eraseEntriesHere()
+      await setting.account.eraseEntriesHere()
     }
     #expect(await setting.watch.signIn.state == Watch.signedIn("user_1"))
-    #expect(try !setting.watch.store.isGone())
+    #expect(try setting.watch.store.presence() == .there)
     #expect(try setting.watch.database.count() == 3)
     #expect(await setting.watch.server.log.count == 3)
   }
@@ -179,10 +235,7 @@ struct AccountDataTests {
     let syncing = Task { try await watch.sync.sync() }
     await gate.waitForArrival()
     let erasing = Task { await account.eraseData() }
-    while account.erasure != .working {
-      await Task.yield()
-    }
-    for _ in 1 ... 50 {
+    while !watch.sync.isStopped {
       await Task.yield()
     }
     #expect(await setting.server.erasures == 0, "waits for the request on its way")
@@ -210,12 +263,12 @@ struct AccountDataTests {
     for name in copies + ["catalog.json"] {
       try Data("x".utf8).write(to: setting.folder.appending(path: name))
     }
-    setting.account.eraseEntriesHere()
+    await setting.account.eraseEntriesHere()
     #expect(try setting.watch.database.count() == 3, "not before the account's data is gone")
 
     await setting.account.eraseData()
     #expect(try setting.files().isSuperset(of: copies))
-    setting.account.eraseEntriesHere()
+    await setting.account.eraseEntriesHere()
     #expect(setting.account.erasure == .erasedHereToo)
     #expect(try setting.watch.database.count() == 0)
     #expect(try setting.files().isDisjoint(with: copies))
@@ -242,12 +295,12 @@ struct AccountDataTests {
     let blocker = setting.folder.appending(path: "journal-before-sync.sqlite")
     try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
     await setting.account.eraseData()
-    setting.account.eraseEntriesHere()
+    await setting.account.eraseEntriesHere()
     #expect(setting.account.erasure == .notErasedHere(entriesHere: 3))
     #expect(try setting.watch.database.count() == 3)
 
     try FileManager.default.removeItem(at: blocker)
-    setting.account.eraseEntriesHere()
+    await setting.account.eraseEntriesHere()
     #expect(setting.account.erasure == .erasedHereToo)
   }
 
@@ -266,6 +319,53 @@ struct AccountDataTests {
     await setting.account.signOut()
     #expect(setting.account.download == .idle)
     #expect(try !setting.files().contains("download"))
+  }
+
+  @Test("a download that was left can't touch the one after it", .timeLimit(.minutes(1)))
+  func leftDownload() async throws {
+    let setting = try Setting()
+    let account = setting.account
+    let gate = Gate()
+    await setting.server.runBeforeDownloading { await gate.pass() }
+    let left = Task { await account.downloadData() }
+    await gate.waitForArrival()
+    left.cancel()
+    account.forgetDownload()
+    await setting.server.runBeforeDownloading {}
+    await account.downloadData()
+    let ready = account.download
+    await gate.open()
+    await left.value
+    #expect(account.download == ready)
+    guard case let .ready(file) = ready else {
+      Issue.record("not ready"); return
+    }
+    #expect(FileManager.default.fileExists(atPath: file.path))
+  }
+
+  @Test("a sign-in that ends elsewhere takes the file with it", .timeLimit(.minutes(1)))
+  func signInEnds() async throws {
+    let setting = try Setting()
+    await setting.watch.signIn.waitForListener()
+    await setting.account.downloadData()
+    await setting.watch.signIn.become(.needsSignIn(SignInAccount(id: "user_1", email: nil)))
+    while setting.account.download != .idle {
+      await Task.yield()
+    }
+    #expect(try !setting.files().contains("download"))
+  }
+
+  @Test("a download that ends after the sign-in did isn't kept")
+  func endsTooLate() async throws {
+    let setting = try Setting()
+    let signIn = setting.watch.signIn
+    await setting.server.runBeforeDownloading {
+      await signIn.become(.needsSignIn(SignInAccount(id: "user_1", email: nil)))
+    }
+    await setting.account.downloadData()
+    #expect(setting.account.download == .failed(.notAllowed))
+    let kept = FileManager.default.enumerator(atPath: setting.folder.appending(path: "download").path)?.allObjects ?? []
+    #expect(kept.isEmpty)
   }
 
   @Test("a file left from before the app closed is removed at launch")
@@ -375,6 +475,8 @@ struct AccountDataTests {
     #expect(say(125) == "Synced 2 minutes ago.")
     #expect(say(3 * 86400) == "Synced 3 days ago.")
     #expect(!JournalSyncSection.showsLastSync(.gone))
+    try setting.watch.store.startNewJournal(for: "user_2")
+    #expect(try setting.watch.store.lastSync() == nil, "that was with another account")
   }
 
   @Test("the question names the entries, and a lost answer isn't called a success or a failure")

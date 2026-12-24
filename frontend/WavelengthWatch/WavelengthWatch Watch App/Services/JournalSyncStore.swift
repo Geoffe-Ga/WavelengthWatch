@@ -83,13 +83,21 @@ struct JournalSyncStore {
     }.first ?? Place()
   }
 
-  /// Whether the journal was erased somewhere else.
-  func isGone() throws -> Bool {
-    try rows("SELECT is_gone FROM sync_state") { $0.int(0) == 1 }.first ?? false
+  /// Whether the account still has the journal. Unless it does, nothing is sent
+  /// before the person says so.
+  enum Presence: Int {
+    case there = 0
+    case erased = 1
+    /// The person asked to erase it, and no answer came.
+    case unknown = 2
   }
 
-  func markGone() throws {
-    try run("UPDATE sync_state SET is_gone = 1")
+  func presence() throws -> Presence {
+    try rows("SELECT is_gone FROM sync_state") { $0.int(0).flatMap(Presence.init(rawValue:)) }.first.flatMap(\.self) ?? .there
+  }
+
+  func setPresence(_ presence: Presence) throws {
+    try run("UPDATE sync_state SET is_gone = ?", [.int(presence.rawValue)])
   }
 
   /// Forgets what the server is known to hold, and nothing else, so that the
@@ -100,10 +108,13 @@ struct JournalSyncStore {
   }
 
   /// Makes the entries here part of another journal, because the person said so.
-  func startNewJournal(for accountID: String) throws {
+  ///
+  /// - Parameter accountID: nil leaves them to whoever signs in next.
+  func startNewJournal(for accountID: String?) throws {
     try inTransaction {
       try forgetServer()
       try run("UPDATE sync_state SET account_id = ?, is_gone = 0", [.text(accountID)])
+      try run("DELETE FROM last_sync")
       // It may take what the other one refused.
       try run("UPDATE pending_change SET rejected_reason = NULL")
     }

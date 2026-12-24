@@ -17,9 +17,10 @@ final class JournalSync: ObservableObject {
     case notAllowed
     /// The entries here went to another account, so nothing is sent.
     case differentAccount
-    /// The journal was erased somewhere else. Nothing is sent until the person
-    /// says so.
+    /// The journal was erased. Nothing is sent until the person says so.
     case gone
+    /// The person asked to erase it and no answer came. The same goes.
+    case maybeGone
   }
 
   /// The entries on this watch.
@@ -47,7 +48,7 @@ final class JournalSync: ObservableObject {
   private let logger = Logger(subsystem: "com.wavelengthwatch.watch", category: "JournalSync")
   private var isRunning = false
   /// Nothing may start while this is set, and what runs stops at the next step.
-  private var isStopped = false
+  private(set) var isStopped = false
   private var stopped: CheckedContinuation<Void, Never>?
   private var retry: Task<Void, Never>?
   private var signInWatch: Task<Void, Never>?
@@ -127,18 +128,36 @@ final class JournalSync: ObservableObject {
     return try await work()
   }
 
-  /// Nothing is sent to the account again until the person says so.
+  /// To call before asking the server to erase the journal, in case no answer
+  /// comes. If the server gave this watch no journal ID yet, it can't tell the
+  /// watch later that the journal is gone, and would start a new one.
+  func journalMayBeErased(from accountID: String) throws {
+    guard try [nil, accountID].contains(store.accountID()), try store.place().journal == nil else { return }
+    try store.setPresence(.unknown)
+  }
+
+  /// The server said no, so the journal is as it was.
+  func journalWasNotErased() throws {
+    if try store.presence() == .unknown { try store.setPresence(.there) }
+  }
+
+  /// Nothing is sent to the account again until the person says so. Without
+  /// entries here there is nothing to ask, and the next sign-in starts afresh.
   ///
   /// - Returns: how many entries stay on this watch. Nil when there are none,
   ///   or when they go with another account and so aren't what was erased.
   func journalWasErased(from accountID: String) throws -> Int? {
     guard try [nil, accountID].contains(store.accountID()) else { return nil }
-    try store.claim(for: accountID)
-    try store.markGone()
     retry?.cancel()
-    status = .gone
     try count()
-    return counts.total == 0 ? nil : counts.total
+    guard counts.total > 0 else {
+      try store.startNewJournal(for: nil)
+      return nil
+    }
+    try store.claim(for: accountID)
+    try store.setPresence(.erased)
+    status = .gone
+    return counts.total
   }
 
   /// Erases every entry on this watch, and every copy of them.
@@ -167,7 +186,7 @@ final class JournalSync: ObservableObject {
 
   /// Sends what waits and takes in what is new, until neither side has more.
   func sync(isAsked: Bool = false) async throws {
-    guard !isRunning, !isStopped else { return }
+    guard !isRunning else { return }
     isRunning = true
     defer {
       isRunning = false
@@ -184,9 +203,10 @@ final class JournalSync: ObservableObject {
       status = .differentAccount
       return
     }
-    guard try !store.isGone() else {
-      status = .gone
-      return
+    switch try store.presence() {
+    case .there: break
+    case .erased: status = .gone; return
+    case .unknown: status = .maybeGone; return
     }
     if let pause = try store.pause(), pause.until > now(), pause.isServers || !isAsked {
       // What to do about a sign-in that wasn't accepted is worth more to say.
@@ -206,7 +226,7 @@ final class JournalSync: ObservableObject {
 
   private func stopped(by error: JournalSyncError?) throws {
     if error == .gone {
-      try store.markGone()
+      try store.setPresence(.erased)
       status = .gone
       return
     }

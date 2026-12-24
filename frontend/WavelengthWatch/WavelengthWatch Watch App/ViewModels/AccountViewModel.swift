@@ -43,6 +43,8 @@ final class AccountViewModel: ObservableObject {
   private let server: AccountDataTransport?
   /// Holds the last download and nothing else.
   private let downloadFolder: URL
+  /// Which download is the latest, so that one that was left can't touch it.
+  private var downloadCount = 0
   private var observation: Task<Void, Never>?
 
   init(
@@ -60,6 +62,9 @@ final class AccountViewModel: ObservableObject {
     self.observation = Task { [weak self] in
       for await state in await signIn.states() {
         self?.state = state
+        // The file goes when the sign-in does, however that ended.
+        if case .signedIn = state { continue }
+        if case .ready = self?.download { self?.forgetDownload() }
       }
     }
   }
@@ -98,29 +103,47 @@ final class AccountViewModel: ObservableObject {
   /// Fetches everything the account holds, as a file to share. Cancelling the
   /// task stops it.
   func downloadData() async {
-    guard let server, download != .working else { return }
+    guard let server else { return }
     forgetDownload()
     download = .working
-    let file = downloadFolder.appending(path: "wavelengthwatch-journal.json")
+    let thisDownload = downloadCount
+    let folder = downloadFolder.appending(path: "\(thisDownload)")
+    let file = folder.appending(path: "wavelengthwatch-journal.json")
     do {
-      let (_, token) = try await personAndToken()
-      try FileManager.default.createDirectory(at: downloadFolder, withIntermediateDirectories: true)
+      let person = try await signedInPerson()
+      let token = try await token(for: person)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try await server.download(token: token, to: file)
       try Task.checkCancellation()
+      guard await latestState() == .signedIn(person) else { throw AccountDataError.notAllowed }
+      guard thisDownload == downloadCount else { throw CancellationError() }
       download = .ready(file)
-    } catch where Task.isCancelled {
-      forgetDownload()
     } catch {
-      download = .failed(Self.dataError(error))
+      try? FileManager.default.removeItem(at: folder)
+      guard thisDownload == downloadCount else { return }
+      if Task.isCancelled {
+        forgetDownload()
+      } else {
+        download = .failed(Self.dataError(error))
+      }
     }
   }
 
+  /// Not when the screen closes: whatever it was shared with may still be
+  /// reading it.
   func forgetDownload() {
+    downloadCount += 1
     try? FileManager.default.removeItem(at: downloadFolder)
     download = .idle
   }
 
   // MARK: - Erasing
+
+  /// To call when the screen opens: what an earlier erase came to says nothing
+  /// about who is signed in now.
+  func prepareErasure() {
+    if erasure != .working { erasure = .idle }
+  }
 
   /// Erases what the account holds, then signs out. The entries on this watch
   /// stay until `eraseEntriesHere()`.
@@ -128,10 +151,12 @@ final class AccountViewModel: ObservableObject {
     guard erasure != .working else { return }
     erasure = .working
     do {
+      // The one who said yes, even if someone else signs in meanwhile.
+      let person = try await signedInPerson()
       let entriesHere = if let journalSync {
-        try await journalSync.whileStopped { try await self.eraseFromAccount() }
+        try await journalSync.whileStopped { try await self.eraseAccount(of: person) }
       } else {
-        try await eraseFromAccount()
+        try await eraseAccount(of: person)
       }
       await signOut()
       erasure = .erased(entriesHere: entriesHere)
@@ -141,11 +166,17 @@ final class AccountViewModel: ObservableObject {
     }
   }
 
-  private func eraseFromAccount() async throws -> Int? {
+  private func eraseAccount(of person: SignInAccount) async throws -> Int? {
     guard let server else { throw AccountDataError.unavailable }
-    let (person, token) = try await personAndToken()
-    try await BackgroundTime.hold(for: "Deleting your data") {
-      try await server.erase(token: token)
+    let token = try await token(for: person)
+    try journalSync?.journalMayBeErased(from: person.id)
+    do {
+      try await BackgroundTime.hold(for: "Deleting your data") {
+        try await server.erase(token: token)
+      }
+    } catch let error as AccountDataError where error != .unavailable {
+      try journalSync?.journalWasNotErased()
+      throw error
     }
     // It is gone, whatever happens here: the next sync would find that out too.
     return (try? journalSync?.journalWasErased(from: person.id)) ?? nil
@@ -153,7 +184,9 @@ final class AccountViewModel: ObservableObject {
 
   /// Erases this watch's copy, after `eraseData()` and only when the person
   /// says so. It may be the last one.
-  func eraseEntriesHere() {
+  func eraseEntriesHere() async {
+    // Once someone signs in, the entries are theirs to sync again.
+    guard await latestState() == .signedOut else { return }
     let entriesHere: Int
     switch erasure {
     case let .erased(entries?), let .notErasedHere(entries): entriesHere = entries
@@ -167,19 +200,19 @@ final class AccountViewModel: ObservableObject {
     }
   }
 
-  /// The person left the screen, which keeps this watch's copy.
-  func leaveErasure() {
-    if erasure != .working { erasure = .idle }
-  }
-
   // MARK: - Helpers
 
-  /// Who is signed in, with a token that is certainly theirs.
-  private func personAndToken() async throws -> (person: SignInAccount, token: String) {
-    guard let signIn, case let .signedIn(person) = await signIn.state else { throw AccountDataError.notAllowed }
+  private func signedInPerson() async throws -> SignInAccount {
+    guard case let .signedIn(person) = await latestState() else { throw AccountDataError.notAllowed }
+    return person
+  }
+
+  /// A token that is certainly this person's.
+  private func token(for person: SignInAccount) async throws -> String {
+    guard let signIn else { throw AccountDataError.notAllowed }
     let token = try await signIn.currentToken()
-    guard case .signedIn(person) = await signIn.state else { throw AccountDataError.notAllowed }
-    return (person, token)
+    guard await latestState() == .signedIn(person) else { throw AccountDataError.notAllowed }
+    return token
   }
 
   private static func dataError(_ error: any Error) -> AccountDataError {

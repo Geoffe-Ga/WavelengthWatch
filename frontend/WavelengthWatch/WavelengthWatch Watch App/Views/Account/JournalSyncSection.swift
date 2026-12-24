@@ -26,7 +26,7 @@ struct JournalSyncSection: View {
       switch sync.status {
       case .waiting(_, canAsk: true):
         Button("Try now") { sync.syncSoon(isAsked: true) }
-      case .gone:
+      case .gone, .maybeGone:
         Button("Send as a new journal") { isConfirmingNewJournal = true }
       case .differentAccount:
         Button("Use this account instead") { isConfirmingNewJournal = true }
@@ -66,7 +66,7 @@ struct JournalSyncSection: View {
   static func showsLastSync(_ status: JournalSync.Status) -> Bool {
     switch status {
     case .idle, .sending, .upToDate, .waiting, .notAllowed: true
-    case .differentAccount, .gone: false
+    case .differentAccount, .gone, .maybeGone: false
     }
   }
 
@@ -99,7 +99,10 @@ struct JournalSyncSection: View {
     case .differentAccount:
       "The entries on this watch go with another account, so nothing is sent. Sign in to that account to sync."
     case .gone:
-      "Your journal was erased from your account. Your entries are still on this watch, and nothing is sent."
+      "Your journal was erased from your account. "
+        + (counts.total == 0 ? "" : "Your entries are still on this watch. ") + "Nothing is sent."
+    case .maybeGone:
+      "You asked to delete your data, and no answer came. Nothing is sent. Delete it again to be sure."
     }
   }
 

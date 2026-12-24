@@ -32,6 +32,7 @@ struct AccountView: View {
           .foregroundStyle(WLColorTokens.secondaryText)
         name(of: person)
         signInButton("Sign in again")
+        deleteAccountButton
       case let .signedIn(person):
         name(of: person)
         if let sync = account.journalSync { JournalSyncSection(sync: sync) }
@@ -79,10 +80,18 @@ struct AccountView: View {
         destination = .download
       }
       Button("Sign out") { isConfirmingSignOut = true }
-      Button("Delete my WavelengthWatch data", role: .destructive) { destination = .eraseData }
-      if account.deletionPage != nil {
-        Button("Delete my whole account", role: .destructive) { destination = .deleteAccount }
+      Button("Delete my WavelengthWatch data", role: .destructive) {
+        account.prepareErasure()
+        destination = .eraseData
       }
+      deleteAccountButton
+    }
+  }
+
+  @ViewBuilder
+  private var deleteAccountButton: some View {
+    if account.deletionPage != nil {
+      Button("Delete my whole account", role: .destructive) { destination = .deleteAccount }
     }
   }
 

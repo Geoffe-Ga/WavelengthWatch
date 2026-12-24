@@ -8,7 +8,9 @@ struct DeleteAccountView: View {
     ScrollView {
       VStack(spacing: 10) {
         Text("This also ends your sign-in to every other app that uses this account.")
-        Text("Delete your WavelengthWatch data first. You can't sign in to do it afterwards.")
+        if case .signedIn = account.state {
+          Text("Delete your WavelengthWatch data first. You can't sign in to do it afterwards.")
+        }
         Text("The entries on this watch stay.")
         if let page = account.deletionPage {
           Text("To delete your account, open this page on your phone or computer:")
