@@ -52,6 +52,27 @@ struct JournalClientLocalFirstTests {
     }
   }
 
+  @Test("an entry records the offset in force when it was made", arguments: [
+    (1_800_000_000.0, -480), // winter, standard time
+    (1_814_400_000.0, -420), // summer, daylight time
+  ])
+  func recordsOffset(createdAt: Double, offset: Int) async throws {
+    let repository = InMemoryJournalRepository()
+    let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let client = JournalClient(
+      apiClient: SuccessfulAPIClientSpy(),
+      repository: repository,
+      syncSettings: SyncSettings(persistence: MockSyncSettingsPersistence()),
+      dateProvider: { Date(timeIntervalSince1970: createdAt) },
+      timeZoneProvider: { zone }
+    )
+
+    let entry = try await client.submit(curriculumID: 42, secondaryCurriculumID: nil, strategyID: nil)
+
+    #expect(entry.utcOffsetMinutes == offset)
+    #expect(try repository.fetch(id: entry.id)?.utcOffsetMinutes == offset)
+  }
+
   // MARK: - Sync Status Transition Tests
 
   @Test func syncStatusStartsAsPending() async throws {

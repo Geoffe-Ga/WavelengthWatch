@@ -34,6 +34,13 @@ struct MenuViewTests {
     return ContentViewModel(catalogRepository: repository, journalRepository: InMemoryJournalRepository(), journalClient: journal)
   }
 
+  @Test func syncUpgradeMessage_saysEntriesAreSafeAndWhy() {
+    let message = MenuView.syncUpgradeMessage(reason: "database or disk is full")
+
+    #expect(message.contains("Your entries are still here"))
+    #expect(message.contains("database or disk is full"))
+  }
+
   @Test func menu_hasLogEmotionButton_whenCatalogLoaded() async {
     let viewModel = createTestViewModel()
     await viewModel.loadCatalog()

@@ -11,6 +11,14 @@ struct MenuView: View {
   @EnvironmentObject private var flowCoordinator: FlowCoordinator
   @State private var showingStartPrompt = false
 
+  /// Says that a safe copy of the journal couldn't be made, so its update is
+  /// on hold. The cause is included so it can be read off the watch.
+  static func syncUpgradeMessage(reason: String) -> String {
+    "Your entries are still here and logging works. A safe copy of your journal couldn't be made, "
+      + "so its update is on hold. The app tries again each time it starts."
+      + "\n\nDetails: \(reason)"
+  }
+
   var body: some View {
     List {
       // Log Emotion uses sheet presentation for modal flow
@@ -26,6 +34,17 @@ struct MenuView: View {
       .disabled(viewModel.layers.count == 0)
       .accessibilityLabel("Log your current emotion")
       .accessibilityHint("Opens emotion logging flow")
+
+      if let reason = viewModel.journalSyncUpgradeFailure {
+        Label {
+          Text(Self.syncUpgradeMessage(reason: reason))
+            .font(.footnote)
+        } icon: {
+          Image(systemName: "exclamationmark.triangle")
+            .foregroundColor(.yellow)
+        }
+        .accessibilityElement(children: .combine)
+      }
 
       NavigationLink(destination: OwnStrategiesView()) {
         Label("My Strategies", systemImage: "star")

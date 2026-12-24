@@ -9,6 +9,7 @@ enum JournalDatabaseError: Error, Equatable {
   case failedToUpdate(String)
   case failedToDelete(String)
   case failedToQuery(String)
+  case failedToCopy(String)
   case invalidData(String)
   case databaseNotOpen
 }
@@ -26,6 +27,7 @@ extension JournalDatabaseError: LocalizedError {
     case let .failedToUpdate(message): "update failed: \(message)"
     case let .failedToDelete(message): "delete failed: \(message)"
     case let .failedToQuery(message): "query failed: \(message)"
+    case let .failedToCopy(message): "safe copy failed: \(message)"
     case let .invalidData(message): "invalid data: \(message)"
     case .databaseNotOpen: "database not open"
     }
@@ -53,14 +55,34 @@ final class JournalDatabase {
   /// `entry_type = 'rest'` value to `'emotion'` (#435). v6 normalizes any
   /// out-of-range `sync_status` value back to `'pending'` (#472). v7 adds the
   /// `custom_strategy` table, which `createTables()` creates on any database
-  /// that lacks it (hence no `migrateToV7`).
-  static let schemaVersion = 7
+  /// that lacks it (hence no `migrateToV7`). v8 only adds: three empty columns
+  /// on `journal_entry` and the `pending_change` table, and only once a checked
+  /// copy of the journal exists (see `addSyncSchema()`).
+  static let schemaVersion = 8
+
+  /// The version a database keeps when the v8 step is put off.
+  private static let versionBeforeSync = 7
+
+  /// The columns v8 adds, in order. They go last, so earlier versions, which
+  /// read columns by position, still find theirs where they expect them.
+  private static let syncColumns = [
+    "utc_offset_minutes INTEGER",
+    "source TEXT",
+    "deleted_at REAL",
+  ]
 
   /// SQLite database pointer.
   private(set) var db: OpaquePointer?
 
   /// Path to the database file.
   let databasePath: String
+
+  /// Why the v8 step was put off, or nil if it wasn't. The journal then works
+  /// as it did before v8, and the next open tries again.
+  private(set) var syncUpgradeFailure: String?
+
+  /// Whether `journal_entry` has the columns v8 adds.
+  private var hasSyncColumns = false
 
   /// Whether the database is currently open.
   var isOpen: Bool {
@@ -111,6 +133,9 @@ final class JournalDatabase {
     }
 
     db = dbPointer
+    // Before anything else touches the file, so the copy is of the journal
+    // exactly as the last version left it.
+    syncUpgradeFailure = try copyBeforeSyncUpgrade()
     try createTables()
     try migrate()
     // Indexes are created last, AFTER migrations have added every column they
@@ -127,6 +152,56 @@ final class JournalDatabase {
     guard let db else { return }
     sqlite3_close(db)
     self.db = nil
+  }
+
+  /// Copies a journal that predates v8 to a file beside it.
+  ///
+  /// Decided by the columns rather than the stored version: an earlier version
+  /// of the app writes its own number back when it opens this file, and copying
+  /// again then would replace the untouched copy with an upgraded one.
+  ///
+  /// - Returns: Why the copy failed, or nil if it worked or wasn't needed.
+  private func copyBeforeSyncUpgrade() throws -> String? {
+    guard let db else { throw JournalDatabaseError.databaseNotOpen }
+    let columns = try entryColumnNames()
+    guard !columns.isEmpty, !Self.hasSyncColumns(in: columns) else { return nil }
+
+    do {
+      try JournalSafeCopy.make(of: db, at: JournalSafeCopy.path(for: databasePath))
+      return nil
+    } catch {
+      return error.localizedDescription
+    }
+  }
+
+  private static func hasSyncColumns(in columns: [String]) -> Bool {
+    syncColumns.allSatisfy { definition in
+      columns.contains { definition.hasPrefix($0 + " ") }
+    }
+  }
+
+  /// The columns of `journal_entry`, or none if the table doesn't exist yet.
+  private func entryColumnNames() throws -> [String] {
+    guard let db else { throw JournalDatabaseError.databaseNotOpen }
+
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(db, "PRAGMA table_info(journal_entry)", -1, &statement, nil) == SQLITE_OK else {
+      throw JournalDatabaseError.failedToQuery(String(cString: sqlite3_errmsg(db)))
+    }
+    defer { sqlite3_finalize(statement) }
+
+    var names: [String] = []
+    var result = sqlite3_step(statement)
+    while result == SQLITE_ROW {
+      if let name = sqlite3_column_text(statement, 1) {
+        names.append(String(cString: name))
+      }
+      result = sqlite3_step(statement)
+    }
+    guard result == SQLITE_DONE else {
+      throw JournalDatabaseError.failedToQuery(String(cString: sqlite3_errmsg(db)))
+    }
+    return names
   }
 
   /// Creates required tables if they don't exist.
@@ -278,6 +353,18 @@ final class JournalDatabase {
       try migrateInvalidSyncStatusToPending()
     }
 
+    if syncUpgradeFailure == nil {
+      do {
+        try addSyncSchema()
+      } catch {
+        // Nothing was changed (it runs in one transaction), so carry on as the
+        // version before did instead of losing the journal for this session.
+        syncUpgradeFailure = error.localizedDescription
+      }
+    }
+    hasSyncColumns = try Self.hasSyncColumns(in: entryColumnNames())
+    let reachedVersion = hasSyncColumns ? Self.schemaVersion : Self.versionBeforeSync
+
     // Set the schema version by collapsing `schema_version` to a single
     // authoritative row. An older build's `INSERT OR IGNORE` could have left a
     // second row; a plain `UPDATE … SET version = N` then violates the `version`
@@ -285,7 +372,7 @@ final class JournalDatabase {
     // Delete-then-insert is duplicate-safe.
     let updateVersionSQL = """
     DELETE FROM schema_version;
-    INSERT INTO schema_version (version) VALUES (\(Self.schemaVersion));
+    INSERT INTO schema_version (version) VALUES (\(reachedVersion));
     """
     var errorMessage: UnsafeMutablePointer<CChar>?
     if sqlite3_exec(db, updateVersionSQL, nil, nil, &errorMessage) != SQLITE_OK {
@@ -408,6 +495,45 @@ final class JournalDatabase {
     }
   }
 
+  /// Migrates to v8: adds the columns and table two-way sync needs, all or
+  /// nothing. It never writes to an existing entry, so their new columns are
+  /// empty: the offset of an old entry isn't known, and a guess would be wrong.
+  private func addSyncSchema() throws {
+    let existing = try entryColumnNames()
+    let missing = Self.syncColumns.filter { definition in
+      !existing.contains { definition.hasPrefix($0 + " ") }
+    }
+    let additions = missing
+      .map { "ALTER TABLE journal_entry ADD COLUMN \($0);" }
+      .joined(separator: "\n")
+
+    // `seq` keeps changes in the order they were made. A rejected change stays,
+    // with the reason, so nothing is dropped without the person knowing.
+    let pendingChangeSQL = """
+      CREATE TABLE IF NOT EXISTS pending_change (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        change_id TEXT NOT NULL UNIQUE,
+        entry_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        queued_at REAL NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at REAL,
+        rejected_reason TEXT
+      );
+    """
+
+    try execRaw("BEGIN IMMEDIATE")
+    do {
+      try execRaw(additions + pendingChangeSQL)
+      try execRaw("COMMIT")
+    } catch {
+      // SQLite may already have rolled back, which makes this one fail; the
+      // first error is the one worth reporting.
+      try? execRaw("ROLLBACK")
+      throw error
+    }
+  }
+
   /// Inserts a new journal entry.
   ///
   /// - Parameter entry: The entry to insert.
@@ -419,8 +545,8 @@ final class JournalDatabase {
       INSERT INTO journal_entry (
         id, server_id, created_at, user_id, curriculum_id,
         secondary_curriculum_id, strategy_id, initiated_by, entry_type,
-        sync_status, last_sync_attempt, retry_count
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sync_status, last_sync_attempt, retry_count\(hasSyncColumns ? ", utc_offset_minutes" : "")
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?\(hasSyncColumns ? ", ?" : ""))
     """
 
     var statement: OpaquePointer?
@@ -463,6 +589,13 @@ final class JournalDatabase {
       sqlite3_bind_null(statement, 11)
     }
     sqlite3_bind_int64(statement, 12, Int64(entry.retryCount))
+    if hasSyncColumns {
+      if let offset = entry.utcOffsetMinutes {
+        sqlite3_bind_int64(statement, 13, Int64(offset))
+      } else {
+        sqlite3_bind_null(statement, 13)
+      }
+    }
 
     guard sqlite3_step(statement) == SQLITE_DONE else {
       let message = String(cString: sqlite3_errmsg(db))
@@ -537,6 +670,18 @@ final class JournalDatabase {
     }
   }
 
+  /// The columns `parseEntry` reads, in its order. Named rather than `*`
+  /// because `ALTER TABLE` adds columns at the end: a journal started before v3
+  /// has `retry_count` and `entry_type` in other places than a newer one.
+  private var entryColumns: String {
+    """
+    id, server_id, created_at, user_id, curriculum_id, \
+    secondary_curriculum_id, strategy_id, initiated_by, entry_type, \
+    sync_status, last_sync_attempt, retry_count, \
+    \(hasSyncColumns ? "utc_offset_minutes" : "NULL")
+    """
+  }
+
   /// Fetches all journal entries, ordered by creation date (newest first).
   ///
   /// - Returns: Array of all journal entries.
@@ -544,7 +689,7 @@ final class JournalDatabase {
   func fetchAll() throws -> [LocalJournalEntry] {
     guard let db else { throw JournalDatabaseError.databaseNotOpen }
 
-    let sql = "SELECT * FROM journal_entry ORDER BY created_at DESC"
+    let sql = "SELECT \(entryColumns) FROM journal_entry ORDER BY created_at DESC"
 
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -571,7 +716,7 @@ final class JournalDatabase {
   func fetchByStatus(_ status: SyncStatus) throws -> [LocalJournalEntry] {
     guard let db else { throw JournalDatabaseError.databaseNotOpen }
 
-    let sql = "SELECT * FROM journal_entry WHERE sync_status = ? ORDER BY created_at DESC"
+    let sql = "SELECT \(entryColumns) FROM journal_entry WHERE sync_status = ? ORDER BY created_at DESC"
 
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -606,7 +751,7 @@ final class JournalDatabase {
     guard let db else { throw JournalDatabaseError.databaseNotOpen }
 
     let sql = """
-      SELECT * FROM journal_entry
+      SELECT \(entryColumns) FROM journal_entry
       WHERE created_at >= ? AND created_at <= ?
       ORDER BY created_at DESC
     """
@@ -678,7 +823,7 @@ final class JournalDatabase {
   func fetch(id: UUID) throws -> LocalJournalEntry? {
     guard let db else { throw JournalDatabaseError.databaseNotOpen }
 
-    let sql = "SELECT * FROM journal_entry WHERE id = ?"
+    let sql = "SELECT \(entryColumns) FROM journal_entry WHERE id = ?"
 
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -736,6 +881,7 @@ final class JournalDatabase {
     let syncStatusCol = 9
     let lastSyncAttemptCol = 10
     let retryCountCol = 11
+    let utcOffsetCol = 12
 
     // A row whose primary key can't be parsed is unusable, so skip it (return
     // nil) rather than throwing — one corrupt row must not fail the entire
@@ -789,7 +935,10 @@ final class JournalDatabase {
         ? Int(sqlite3_column_int64(statement, Int32(strategyIdCol)))
         : nil,
       initiatedBy: initiatedBy,
-      entryType: entryType
+      entryType: entryType,
+      utcOffsetMinutes: sqlite3_column_type(statement, Int32(utcOffsetCol)) != SQLITE_NULL
+        ? Int(sqlite3_column_int64(statement, Int32(utcOffsetCol)))
+        : nil
     )
 
     entry.serverId = sqlite3_column_type(statement, Int32(serverIdCol)) != SQLITE_NULL

@@ -203,7 +203,10 @@ struct JournalRepositoryTests {
   @Test("open() recovers a database that predates the entry_type column")
   func sqliteOpensWhenUpgradingDatabasePredatingEntryTypeColumn() throws {
     let tempPath = NSTemporaryDirectory() + UUID().uuidString + ".db"
-    defer { try? FileManager.default.removeItem(atPath: tempPath) }
+    defer {
+      try? FileManager.default.removeItem(atPath: tempPath)
+      try? FileManager.default.removeItem(atPath: JournalSafeCopy.path(for: tempPath))
+    }
 
     // Simulate an on-device database carried across builds: a journal_entry
     // table that exists but predates the `entry_type` column (added in v3),

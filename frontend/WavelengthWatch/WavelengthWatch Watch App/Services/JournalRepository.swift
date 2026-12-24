@@ -82,6 +82,12 @@ final class JournalRepository: JournalRepositoryProtocol {
     isOpen = true
   }
 
+  /// Why the journal wasn't prepared for sync, or nil if it was.
+  /// See `JournalDatabase.syncUpgradeFailure`.
+  var syncUpgradeFailure: String? {
+    database.syncUpgradeFailure
+  }
+
   /// Closes the database connection.
   func close() {
     database.close()

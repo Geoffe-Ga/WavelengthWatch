@@ -60,6 +60,11 @@ struct LocalJournalEntry: Codable, Identifiable, Equatable {
   /// Type of journal entry (emotion or rest).
   let entryType: EntryType
 
+  /// Minutes the wearer's clock was ahead of UTC when they logged this, so the
+  /// entry stays on the day they lived it. Nil for entries made before the app
+  /// recorded it.
+  let utcOffsetMinutes: Int?
+
   /// Current sync status with backend.
   var syncStatus: SyncStatus
 
@@ -80,6 +85,7 @@ struct LocalJournalEntry: Codable, Identifiable, Equatable {
   ///   - strategyID: Optional self-care strategy
   ///   - initiatedBy: Entry initiation source
   ///   - entryType: Type of entry (emotion or rest)
+  ///   - utcOffsetMinutes: Offset from UTC when logged (nil if unknown)
   init(
     id: UUID = UUID(),
     createdAt: Date,
@@ -88,7 +94,8 @@ struct LocalJournalEntry: Codable, Identifiable, Equatable {
     secondaryCurriculumID: Int? = nil,
     strategyID: Int? = nil,
     initiatedBy: InitiatedBy = .self_initiated,
-    entryType: EntryType = .emotion
+    entryType: EntryType = .emotion,
+    utcOffsetMinutes: Int? = nil
   ) {
     self.id = id
     self.serverId = nil
@@ -99,6 +106,7 @@ struct LocalJournalEntry: Codable, Identifiable, Equatable {
     self.strategyID = strategyID
     self.initiatedBy = initiatedBy
     self.entryType = entryType
+    self.utcOffsetMinutes = utcOffsetMinutes
     self.syncStatus = .pending
     self.lastSyncAttempt = nil
     self.retryCount = 0
