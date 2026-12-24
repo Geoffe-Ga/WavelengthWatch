@@ -110,7 +110,7 @@ struct JournalSyncSection: View {
     case .notAllowed:
       "Your sign-in wasn't accepted. Sign out, then sign in again. Your entries are still on this watch."
     case .differentAccount:
-      "The entries on this watch go with another account, so nothing is sent. Sign in to that account to sync."
+      "The \(counts.total == 0 ? "strategies" : "entries") on this watch go with another account, so nothing is sent. Sign in to that account to sync."
     case .gone:
       "Your journal was erased from your account. "
         + (counts.total == 0 ? "" : "Your entries are still on this watch. ") + "Nothing is sent."

@@ -312,6 +312,53 @@ struct OwnStrategySyncTests {
     #expect(watch.sync.refusedStrategies.isEmpty)
   }
 
+  @Test("a refused change stays as typed, until the strategy is removed elsewhere")
+  func refusedChange() async throws {
+    let server = PretendServer()
+    let (one, two) = try (Watch(server: server), Watch(server: server))
+    let walk = try add("Dog walk", to: one)
+    for watch in [one, two] {
+      try await watch.sync.sync()
+    }
+    one.clock.now += 60
+    try shelf(of: one).save(.init(id: walk.id, name: "Long walk", color: "Green", phaseID: 2), builtInNames: [])
+    await server.refuse(walk.uuid, "bad_name")
+    for _ in 1 ... 2 {
+      try await one.sync.sync(isAsked: true)
+      #expect(try names(one) == ["Long walk"])
+      #expect(one.sync.refusedStrategies.map(\.name) == ["Long walk"])
+    }
+
+    await server.takeAll()
+    two.clock.now += 120
+    try shelf(of: two).remove(id: -1)
+    try await two.sync.sync(isAsked: true)
+    try await one.sync.sync(isAsked: true)
+    #expect(try names(one).isEmpty)
+    #expect(one.sync.refusedStrategies.isEmpty)
+  }
+
+  @Test("two with the same name from two watches can each get another color, but not be made alike by hand")
+  func sameName() async throws {
+    let server = PretendServer()
+    let (one, two) = try (Watch(server: server), Watch(server: server))
+    for watch in [one, two, one] {
+      if try names(watch).isEmpty { try add("Dog walk", to: watch) }
+      try await watch.sync.sync(isAsked: true)
+    }
+    let own = shelf(of: one)
+    #expect(own.active.count == 2)
+    try own.save(.init(id: -1, name: "Dog walk", color: "Red", phaseID: 2), builtInNames: [])
+    #expect(own.active.first { $0.id == -1 }?.color == "Red")
+    #expect(throws: CustomStrategyError.alreadyInPhase) {
+      try own.save(.init(id: nil, name: "dog walk", color: "Red", phaseID: 2), builtInNames: [])
+    }
+    try own.save(.init(id: -1, name: "Call Sam", color: "Red", phaseID: 2), builtInNames: [])
+    #expect(throws: CustomStrategyError.alreadyInPhase) {
+      try own.save(.init(id: -1, name: "Dog walk", color: "Red", phaseID: 2), builtInNames: [])
+    }
+  }
+
   @Test("one the server lost without saying so goes again, and isn't lost here")
   func missing() async throws {
     let watch = try Watch()
@@ -607,6 +654,24 @@ struct OwnStrategySyncTests {
     try watch.sync.eraseEntriesHere()
     #expect(try watch.database.fetchCustomStrategies().map(\.name) == ["Dog walk"])
     #expect(try watch.store.waitingStrategies(limit: 9).map(\.name) == ["Dog walk"])
+  }
+
+  @Test("after erasing the account and then this watch, the strategies left here still aren't sent without asking")
+  func erasedBoth() async throws {
+    let watch = try Watch()
+    try add("Dog walk", to: watch)
+    try watch.log(1, strategy: -1)
+    try await watch.sync.sync()
+    await watch.server.erase()
+    #expect(try watch.sync.journalWasErased(from: "user_1") == 1)
+    try watch.sync.eraseEntriesHere()
+    try await watch.sync.sync(isAsked: true)
+    #expect(watch.sync.status == .gone)
+    #expect(await watch.server.strategies.isEmpty)
+
+    try shelf(of: watch).remove(id: -1)
+    try watch.sync.eraseEntriesHere()
+    #expect(try watch.store.presence() == .there && watch.store.accountID() == nil, "nothing left to ask about")
   }
 }
 

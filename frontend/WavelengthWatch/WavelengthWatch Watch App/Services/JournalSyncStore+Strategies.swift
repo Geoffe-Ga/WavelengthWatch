@@ -78,8 +78,10 @@ extension JournalSyncStore {
     try run("UPDATE own_strategy_sync SET is_waiting = 1, rejected_reason = NULL")
   }
 
+  /// Whether there are any that sync would send.
   func hasStrategies() throws -> Bool {
-    try !rows("SELECT 1 FROM custom_strategy LIMIT 1", []) { _ in () }.isEmpty
+    try !rows("SELECT 1 FROM custom_strategy WHERE uuid IN (SELECT uuid FROM own_strategy_sync) LIMIT 1") { _ in () }
+      .isEmpty
   }
 
   struct RefusedStrategy: Equatable, Identifiable {
@@ -148,8 +150,12 @@ extension JournalSyncStore {
     ]) { $0.text(0) }.first ?? nil
   }
 
-  /// Takes over the server's version, unless this watch has a later one.
+  /// Takes over the server's version, unless this watch has a later one. One
+  /// that was removed elsewhere goes either way.
   private func take(_ one: OwnStrategyRecord, as id: String) throws {
+    if one.isArchived {
+      try run("UPDATE custom_strategy SET is_archived = 1 WHERE uuid = ?", [.text(id)])
+    }
     let isSettled = "(SELECT is_waiting FROM own_strategy_sync WHERE uuid = ?1) = 0"
     try run("""
       UPDATE custom_strategy SET name = ?2, color = ?3, phase_id = ?4, is_archived = ?5

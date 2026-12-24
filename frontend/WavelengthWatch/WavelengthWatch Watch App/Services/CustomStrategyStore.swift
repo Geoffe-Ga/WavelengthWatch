@@ -82,12 +82,12 @@ final class CustomStrategyStore {
       throw CustomStrategyError.nameTooLong(limit: Self.maxNameLength)
     }
 
-    let ownNames = active
-      .filter { $0.phaseID == draft.phaseID && $0.id != draft.id }
-      .map(\.name)
-    let isTaken = (ownNames + builtInNames).contains {
-      $0.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+    func isSame(_ other: String) -> Bool {
+      other.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
+    let inPhase = active.filter { $0.phaseID == draft.phaseID && isSame($0.name) }
+    // Two watches may each have added it. Either one can still be changed.
+    let isTaken = !inPhase.contains { $0.id == draft.id } && !inPhase.isEmpty || builtInNames.contains(where: isSame)
     guard !isTaken else { throw CustomStrategyError.alreadyInPhase }
 
     // Archiving holds on every device, so if another one archived it during

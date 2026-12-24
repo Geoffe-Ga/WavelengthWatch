@@ -129,7 +129,9 @@ struct JournalSyncStore {
 
   /// Erases every entry, the copies of the journal beside it, and what the old
   /// upload still had to send. Strategies someone added stay, but not those
-  /// they removed, whose names only the entries needed.
+  /// they removed, whose names only the entries needed. While any stay, so does
+  /// whose they are and that the journal was erased, or the next sign-in would
+  /// send them without asking.
   ///
   /// The copies go first: if something fails, the journal itself is whole.
   func eraseEntries() throws {
@@ -137,11 +139,19 @@ struct JournalSyncStore {
     // Writes over what it deletes.
     try database.execRaw("PRAGMA secure_delete = ON")
     try database.inTransaction {
-      for table in ["journal_entry", "pending_change", "stored_entry", "last_sync", "sync_state", "unnamed_strategy"] {
+      for table in ["journal_entry", "pending_change", "stored_entry", "last_sync", "unnamed_strategy"] {
         try run("DELETE FROM \(table)")
       }
-      try run("INSERT INTO sync_state (id) VALUES (1)")
       try run("DELETE FROM custom_strategy WHERE is_archived = 1")
+      if try hasStrategies() {
+        try run("""
+          UPDATE sync_state SET journal_id = NULL, cursor = 0, has_read_all = 0, has_corrected = 0,
+            failed_tries = 0, retry_at = NULL, is_servers_pause = 0
+        """)
+      } else {
+        try run("DELETE FROM sync_state")
+        try run("INSERT INTO sync_state (id) VALUES (1)")
+      }
       try run("DELETE FROM own_strategy_sync WHERE uuid NOT IN (SELECT uuid FROM custom_strategy)")
       try makeStrategiesWait()
     }
