@@ -21,6 +21,9 @@ struct AnalyticsDetailHubView: View {
   let journalRepository: JournalRepositoryProtocol
   let catalogRepository: CatalogRepositoryProtocol
   let syncSettings: SyncSettings
+  /// Keeps strategy figures on the watch's own data, because the backend
+  /// doesn't know the user's own strategies.
+  let usesLocalStrategyData: Bool
 
   // MARK: - Analytics Components
 
@@ -33,7 +36,7 @@ struct AnalyticsDetailHubView: View {
   /// Phases from cached catalog for resolving phase names in views
   private let phases: [CatalogPhaseModel]
 
-  /// Full cached catalog for drill-down context (nil when catalog not cached)
+  /// Full catalog for drill-down context (nil when none is loaded or cached)
   private let cachedCatalog: CatalogResponseModel?
 
   /// Drill-down context for views that support tap-to-filter. Nil when
@@ -46,18 +49,23 @@ struct AnalyticsDetailHubView: View {
   init(
     journalRepository: JournalRepositoryProtocol,
     catalogRepository: CatalogRepositoryProtocol,
+    catalog: CatalogResponseModel? = nil,
+    usesLocalStrategyData: Bool = false,
     syncSettings: SyncSettings = SyncSettings()
   ) {
     self.journalRepository = journalRepository
     self.catalogRepository = catalogRepository
     self.syncSettings = syncSettings
+    self.usesLocalStrategyData = usesLocalStrategyData
 
     // Create shared service components once
     let configuration = AppConfiguration()
     let apiClient = APIClient(baseURL: configuration.apiBaseURL)
     self.analyticsService = AnalyticsService(apiClient: apiClient)
 
-    let cachedCatalog = catalogRepository.cachedCatalog()
+    // The in-memory catalog also holds the user's own strategies; the one on
+    // disk doesn't.
+    let cachedCatalog = catalog ?? catalogRepository.cachedCatalog()
     self.cachedCatalog = cachedCatalog
     self.localCalculator = cachedCatalog.map { LocalAnalyticsCalculator(catalog: $0) }
     self.phases = cachedCatalog?.layers.first?.phases ?? []
@@ -143,6 +151,7 @@ struct AnalyticsDetailHubView: View {
       localCalculator: localCalculator,
       journalRepository: journalRepository,
       syncSettings: syncSettings,
+      usesLocalDataOnly: usesLocalStrategyData,
       phases: phases,
       drilldownContext: drilldownContext
     )
@@ -184,6 +193,7 @@ private struct SelfCareDetailView: View {
     localCalculator: LocalAnalyticsCalculatorProtocol?,
     journalRepository: JournalRepositoryProtocol,
     syncSettings: SyncSettings,
+    usesLocalDataOnly: Bool,
     phases: [CatalogPhaseModel],
     drilldownContext: JournalDrilldownContext?
   ) {
@@ -194,7 +204,8 @@ private struct SelfCareDetailView: View {
         analyticsService: analyticsService,
         localCalculator: localCalculator,
         journalRepository: journalRepository,
-        syncSettings: syncSettings
+        syncSettings: syncSettings,
+        usesLocalDataOnly: usesLocalDataOnly
       )
     )
   }

@@ -7,6 +7,9 @@ final class ContentViewModel: ObservableObject {
   @Published var loadErrorMessage: String?
   @Published var journalFeedback: JournalFeedback?
 
+  /// The catalog as fetched, before the user's own strategies are folded in.
+  private var baseCatalog: CatalogResponseModel?
+
   /// The catalog currently applied, kept whole so consumers that need a full
   /// `CatalogResponseModel` (e.g. offline analytics) can use the in-memory copy
   /// instead of re-reading the on-disk cache, which may be empty if the backend
@@ -53,6 +56,7 @@ final class ContentViewModel: ObservableObject {
   let catalogRepository: CatalogRepositoryProtocol
   let journalRepository: JournalRepositoryProtocol
   private let journalClient: JournalClientProtocol
+  private let customStrategyStore: CustomStrategyStore
 
   /// True when journal storage couldn't be opened on disk and the app fell
   /// back to in-memory storage — entries logged this session won't persist.
@@ -92,6 +96,7 @@ final class ContentViewModel: ObservableObject {
     catalogRepository: CatalogRepositoryProtocol,
     journalRepository: JournalRepositoryProtocol,
     journalClient: JournalClientProtocol,
+    customStrategyStore: CustomStrategyStore = CustomStrategyStore(),
     initialLayerIndex: Int = 0,
     initialPhaseIndex: Int = 0,
     journalStorageIsEphemeral: Bool = false,
@@ -100,6 +105,7 @@ final class ContentViewModel: ObservableObject {
     self.catalogRepository = catalogRepository
     self.journalRepository = journalRepository
     self.journalClient = journalClient
+    self.customStrategyStore = customStrategyStore
     self.selectedLayerIndex = initialLayerIndex
     self.selectedPhaseIndex = initialPhaseIndex
     self.journalStorageIsEphemeral = journalStorageIsEphemeral
@@ -207,6 +213,71 @@ final class ContentViewModel: ObservableObject {
     }
   }
 
+  // MARK: - The user's own strategies
+
+  /// The user's own strategies, without the ones they deleted.
+  var ownStrategies: [CustomStrategy] {
+    customStrategyStore.active
+  }
+
+  /// Whether analytics must be worked out on the watch. The backend doesn't
+  /// know the user's own strategies, so its numbers would leave them out.
+  var needsLocalStrategyAnalytics: Bool {
+    !customStrategyStore.strategies.isEmpty
+  }
+
+  func isOwnStrategy(id: Int) -> Bool {
+    ownStrategies.contains { $0.id == id }
+  }
+
+  /// The self-care layer's phases, with their current strategies.
+  var strategyPhases: [CatalogPhaseModel] {
+    layers.first { $0.id == CatalogLayerModel.strategiesLayerID }?.phases ?? []
+  }
+
+  /// The stage colors a strategy can carry, in the order of the model.
+  var strategyColors: [String] {
+    layers
+      .filter { $0.id != CatalogLayerModel.strategiesLayerID }
+      .sorted { $0.id < $1.id }
+      .map(\.color)
+  }
+
+  /// Saves a new or edited strategy and shows it straight away.
+  ///
+  /// - Throws: `CustomStrategyError`, worded for the user.
+  @MainActor
+  func saveOwnStrategy(_ draft: CustomStrategyDraft) throws {
+    let builtInNames = strategyPhases
+      .first { $0.id == draft.phaseID }?
+      .strategies
+      .filter { !isOwnStrategy(id: $0.id) }
+      .map(\.strategy) ?? []
+    try customStrategyStore.save(draft, builtInNames: builtInNames)
+    showOwnStrategies()
+  }
+
+  /// Deletes a strategy from every list. Past entries keep its name.
+  ///
+  /// - Throws: `CustomStrategyError`, worded for the user.
+  @MainActor
+  func deleteOwnStrategy(id: Int) throws {
+    try customStrategyStore.remove(id: id)
+    showOwnStrategies()
+  }
+
+  /// Rebuilds the visible catalog from the fetched one and the user's own
+  /// strategies.
+  @MainActor
+  private func showOwnStrategies() {
+    guard let baseCatalog else { return }
+    let catalog = baseCatalog.including(customStrategyStore.strategies)
+    loadedCatalog = catalog
+    layers = catalog.layers.reversed()
+  }
+
+  // MARK: - Layer lookup
+
   /// Converts a layer ID to its index in the full layers array.
   func layerIdToIndex(_ layerId: Int) -> Int? {
     layers.firstIndex { $0.id == layerId }
@@ -231,8 +302,9 @@ final class ContentViewModel: ObservableObject {
 
   @MainActor
   private func applyCatalog(_ catalog: CatalogResponseModel) {
-    loadedCatalog = catalog
-    layers = catalog.layers.reversed()
+    baseCatalog = catalog
+    customStrategyStore.adoptRetired(catalog.retiredStrategies)
+    showOwnStrategies()
     phaseOrder = catalog.phaseOrder
 
     if selectedLayerIndex >= layers.count {

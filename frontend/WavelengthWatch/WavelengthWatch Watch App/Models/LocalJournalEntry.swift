@@ -48,6 +48,12 @@ struct LocalJournalEntry: Codable, Identifiable, Equatable {
   /// Self-care strategy ID (optional).
   let strategyID: Int?
 
+  /// The strategy ID to send when syncing: nil for a strategy the user typed
+  /// in, which exists only on this watch (see `CustomStrategy.id`).
+  var syncableStrategyID: Int? {
+    strategyID.flatMap { $0 > 0 ? $0 : nil }
+  }
+
   /// How the entry was initiated.
   let initiatedBy: InitiatedBy
 

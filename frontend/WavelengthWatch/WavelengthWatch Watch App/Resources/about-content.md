@@ -36,4 +36,6 @@ Often simply recognizing that you are in a Toxic state and aiming to embody the 
 
 Each phase has specific strategies to help you reduce your activation level from Toxic overdoses toward the balance and temperance of the Medicinal.
 
+Every phase starts with simple ideas anyone can try. If something else works for you, add it with **Add your own** at the end of a phase's list, and change or delete it later in the menu under **My Strategies**.
+
 **This is the way to gracefully surf the Archetypal Wavelength!**

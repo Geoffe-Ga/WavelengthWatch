@@ -27,6 +27,10 @@ struct MenuView: View {
       .accessibilityLabel("Log your current emotion")
       .accessibilityHint("Opens emotion logging flow")
 
+      NavigationLink(destination: OwnStrategiesView()) {
+        Label("My Strategies", systemImage: "star")
+      }
+
       NavigationLink(destination: ScheduleSettingsView()) {
         Label("Schedules", systemImage: "clock")
       }
@@ -34,7 +38,8 @@ struct MenuView: View {
       NavigationLink(destination: AnalyticsView(
         journalRepository: viewModel.journalRepository,
         catalogRepository: viewModel.catalogRepository,
-        catalog: viewModel.loadedCatalog
+        catalog: viewModel.loadedCatalog,
+        usesLocalStrategyData: viewModel.needsLocalStrategyAnalytics
       )) {
         Label("Analytics", systemImage: "chart.bar")
       }

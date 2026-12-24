@@ -169,6 +169,12 @@ final class JournalRepository: JournalRepositoryProtocol {
     return try database.count()
   }
 
+  /// The database, opened if needed, for `CustomStrategyRepositoryProtocol`.
+  func openDatabase() throws -> JournalDatabase {
+    try ensureOpen()
+    return database
+  }
+
   /// Ensures the database is open before operations.
   private func ensureOpen() throws {
     if !isOpen {
@@ -184,6 +190,7 @@ final class JournalRepository: JournalRepositoryProtocol {
 /// Stores entries in memory without database file I/O.
 final class InMemoryJournalRepository: JournalRepositoryProtocol {
   private var entries: [UUID: LocalJournalEntry] = [:]
+  private var customStrategies: [Int: CustomStrategy] = [:]
 
   func save(_ entry: LocalJournalEntry) throws {
     entries[entry.id] = entry
@@ -223,5 +230,25 @@ final class InMemoryJournalRepository: JournalRepositoryProtocol {
   /// Clears all entries (for test cleanup).
   func clear() {
     entries.removeAll()
+  }
+}
+
+extension InMemoryJournalRepository: CustomStrategyRepositoryProtocol {
+  func fetchCustomStrategies() throws -> [CustomStrategy] {
+    customStrategies.values.sorted {
+      ($0.createdAt, -$0.id) < ($1.createdAt, -$1.id)
+    }
+  }
+
+  func saveCustomStrategy(_ strategy: CustomStrategy) throws {
+    customStrategies[strategy.id] = strategy
+  }
+
+  func removeCustomStrategy(id: Int) throws {
+    if entries.values.contains(where: { $0.strategyID == id }) {
+      customStrategies[id]?.isArchived = true
+    } else {
+      customStrategies.removeValue(forKey: id)
+    }
   }
 }

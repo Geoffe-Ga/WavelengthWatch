@@ -138,6 +138,9 @@ struct JournalEntryListView: View {
         }
       }
     }
+    for strategy in catalog.retiredStrategies {
+      result[strategy.id] = strategy.strategy
+    }
     return result
   }
 

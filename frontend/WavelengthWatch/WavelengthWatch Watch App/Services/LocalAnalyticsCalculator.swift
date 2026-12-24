@@ -91,6 +91,13 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
       }
     }
 
+    for strategy in catalog.retiredStrategies {
+      strategyDict[strategy.id] = StrategyInfo(
+        strategy: strategy.strategy,
+        phaseId: strategy.phaseID
+      )
+    }
+
     self.curriculumLookup = curriculumDict
     self.strategyLookup = strategyDict
   }

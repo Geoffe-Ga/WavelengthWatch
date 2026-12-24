@@ -7,6 +7,8 @@ struct AnalyticsView: View {
   // Store repositories for passing to detail hub
   let journalRepository: JournalRepositoryProtocol
   let catalogRepository: CatalogRepositoryProtocol
+  let catalog: CatalogResponseModel?
+  let usesLocalStrategyData: Bool
 
   /// Creates an AnalyticsView with offline analytics support.
   ///
@@ -17,15 +19,20 @@ struct AnalyticsView: View {
   /// - Parameters:
   ///   - journalRepository: Repository for fetching local journal entries
   ///   - catalogRepository: Repository with cached catalog (required for offline analytics)
+  ///   - catalog: The catalog already in memory, with the user's own strategies folded in
+  ///   - usesLocalStrategyData: Keeps strategy figures on the watch's own data, for users with their own strategies
   ///   - syncSettings: Cloud-sync preference; analytics use local data exclusively when sync is disabled
   init(
     journalRepository: JournalRepositoryProtocol,
     catalogRepository: CatalogRepositoryProtocol,
     catalog: CatalogResponseModel? = nil,
+    usesLocalStrategyData: Bool = false,
     syncSettings: SyncSettings = SyncSettings()
   ) {
     self.journalRepository = journalRepository
     self.catalogRepository = catalogRepository
+    self.catalog = catalog
+    self.usesLocalStrategyData = usesLocalStrategyData
 
     let configuration = AppConfiguration()
     let apiClient = APIClient(baseURL: configuration.apiBaseURL)
@@ -44,7 +51,8 @@ struct AnalyticsView: View {
         analyticsService: analyticsService,
         localCalculator: localCalculator,
         journalRepository: journalRepository,
-        syncSettings: syncSettings
+        syncSettings: syncSettings,
+        usesLocalDataOnly: usesLocalStrategyData
       )
     )
   }

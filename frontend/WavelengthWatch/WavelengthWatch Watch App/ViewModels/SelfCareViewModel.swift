@@ -10,6 +10,8 @@ import Foundation
 /// ## Data Strategy
 /// - Cloud sync enabled: Try backend first, fall back to local on error
 /// - Cloud sync disabled: Use local calculator exclusively
+/// - The user has their own strategies: Use local calculator exclusively,
+///   because the backend doesn't know those strategies
 /// - Requires local calculator and journal repository for offline support
 @MainActor
 final class SelfCareViewModel: ObservableObject {
@@ -51,6 +53,7 @@ final class SelfCareViewModel: ObservableObject {
   private let localCalculator: LocalAnalyticsCalculatorProtocol?
   private let journalRepository: JournalRepositoryProtocol?
   private let syncSettings: SyncSettings
+  private let usesLocalDataOnly: Bool
   private let userId: Int
 
   // MARK: - Initialization
@@ -60,12 +63,14 @@ final class SelfCareViewModel: ObservableObject {
     localCalculator: LocalAnalyticsCalculatorProtocol? = nil,
     journalRepository: JournalRepositoryProtocol? = nil,
     syncSettings: SyncSettings = SyncSettings(),
+    usesLocalDataOnly: Bool = false,
     userId: Int = 0
   ) {
     self.analyticsService = analyticsService
     self.localCalculator = localCalculator
     self.journalRepository = journalRepository
     self.syncSettings = syncSettings
+    self.usesLocalDataOnly = usesLocalDataOnly
     self.userId = userId
   }
 
@@ -81,7 +86,7 @@ final class SelfCareViewModel: ObservableObject {
   func loadSelfCare(limit: Int) async {
     state = .loading
 
-    if syncSettings.cloudSyncEnabled {
+    if syncSettings.cloudSyncEnabled, !usesLocalDataOnly {
       await loadWithBackendFallback(limit: limit)
     } else {
       await loadFromLocalOnly(limit: limit)

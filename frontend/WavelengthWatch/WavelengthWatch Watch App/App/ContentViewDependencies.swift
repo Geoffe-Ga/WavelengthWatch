@@ -88,10 +88,23 @@ struct ContentViewDependencies {
     )
     let initialLayer = UserDefaults.standard.integer(forKey: AppStorageKeys.selectedLayerIndex)
     let storedPhase = UserDefaults.standard.integer(forKey: AppStorageKeys.selectedPhaseIndex)
+    // Both journal repositories store custom strategies too, so whichever one
+    // opened above holds them beside the entries that use them.
+    let customStrategyStore = CustomStrategyStore(
+      repository: journalRepository as? CustomStrategyRepositoryProtocol ?? InMemoryJournalRepository(),
+      storageIsEphemeral: journalStorageIsEphemeral
+    )
+    // Runs before the first fetch, so a saved catalog can only come from an
+    // earlier version of the app.
+    customStrategyStore.prepareAdoption(
+      isExistingInstall: catalogRepository.cachedCatalog() != nil
+        || ((try? journalRepository.count()) ?? 0) > 0
+    )
     let viewModel = ContentViewModel(
       catalogRepository: catalogRepository,
       journalRepository: journalRepository,
       journalClient: journalClient,
+      customStrategyStore: customStrategyStore,
       initialLayerIndex: initialLayer,
       initialPhaseIndex: storedPhase,
       journalStorageIsEphemeral: journalStorageIsEphemeral,
