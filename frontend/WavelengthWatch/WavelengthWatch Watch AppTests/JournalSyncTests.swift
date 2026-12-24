@@ -12,6 +12,7 @@ private actor PretendServer: JournalSyncTransport {
   private var isRestored = false
   private var failures: [any Error] = []
   private var lostAnswers = 0
+  private var limit = 200
   private var refused: [UUID: String] = [:]
   private var ignoresEverything = false
   private var beforeAnswer: (@Sendable () async -> Void)?
@@ -24,6 +25,7 @@ private actor PretendServer: JournalSyncTransport {
     failures = Array(repeating: error, count: times)
   }
 
+  func take(atMost limit: Int) { self.limit = limit }
   func loseAnswers(_ times: Int) { lostAnswers = times }
   func refuse(_ id: UUID, _ reason: String) { refused[id] = reason }
   func ignoreEverything() { ignoresEverything = true }
@@ -43,6 +45,10 @@ private actor PretendServer: JournalSyncTransport {
     #expect(token == "token")
     #expect(request.timeZone == "Asia/Kolkata")
     #expect(request.changes.count <= 200)
+    if request.changes.count > limit {
+      requests.append(request)
+      throw JournalSyncError.tooMany
+    }
     requests.append(request)
     if !failures.isEmpty { throw failures.removeFirst() }
     if journal == nil {
@@ -111,28 +117,41 @@ private actor PretendSignIn: SignIn {
 private final class Watch {
   static let start = Date(timeIntervalSince1970: 1_780_000_000.123456)
 
-  final class Hands { var now = Watch.start }
+  final class Hands: @unchecked Sendable { var now = Watch.start }
 
-  let database = JournalDatabase(path: ":memory:")
+  let database: JournalDatabase
   let server: PretendServer
   let signIn: PretendSignIn
   let store: JournalSyncStore
   let sync: JournalSync
-  let clock = Hands()
+  let clock: Hands
 
-  init(server: PretendServer = PretendServer(), state: SignInState = Watch.signedIn("user_1")) throws {
+  init(
+    server: PretendServer = PretendServer(), state: SignInState = Watch.signedIn("user_1"), path: String = ":memory:",
+    clock: Hands = Hands(),
+    sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { _ in throw CancellationError() }
+  ) throws {
+    self.database = JournalDatabase(path: path)
+    self.clock = clock
     self.server = server
     self.signIn = PretendSignIn(state)
     try database.open()
     self.store = try JournalSyncStore(database: database)
     self.sync = JournalSync(
       signIn: signIn, store: store, transport: server,
-      userID: 7, now: { [clock] in clock.now }, timeZone: { TimeZone(identifier: "Asia/Kolkata")! }
+      userID: 7, now: { [clock] in clock.now }, timeZone: { TimeZone(identifier: "Asia/Kolkata")! },
+      sleep: sleep
     )
   }
 
   nonisolated static func signedIn(_ id: String) -> SignInState {
     .signedIn(SignInAccount(id: id, email: nil))
+  }
+
+  func waitUntilUpToDate() async {
+    while sync.status != .upToDate {
+      await Task.yield()
+    }
   }
 
   @discardableResult
@@ -217,7 +236,7 @@ struct JournalSyncTests {
     for tries in 1 ... 40 {
       await #expect(throws: URLError.self) { try await watch.sync.sync() }
       let next = try #require(try watch.store.pause()?.until)
-      #expect(watch.sync.status == .waiting(until: next))
+      #expect(watch.sync.status == .waiting(until: next, canAsk: true))
       pauses.append(Int(next.timeIntervalSince(watch.clock.now).rounded()))
 
       watch.clock.now = next.addingTimeInterval(-1)
@@ -346,6 +365,116 @@ struct JournalSyncTests {
     #expect(try watch.database.count() == 2)
   }
 
+  @Test("moves to another account only when the person says so")
+  func useThisAccount() async throws {
+    let watch = try Watch()
+    let entries = try watch.log(3)
+    await watch.server.refuse(entries[0].id, "journal_full")
+    try await watch.sync.sync()
+    let before = try watch.database.fetchAll()
+
+    let other = PretendServer()
+    let moved = JournalSync(
+      signIn: watch.signIn, store: watch.store, transport: other, userID: 7,
+      timeZone: { TimeZone(identifier: "Asia/Kolkata")! }
+    )
+    await watch.signIn.become(Watch.signedIn("user_2"))
+    try await moved.sync(isAsked: true)
+    #expect(moved.status == .differentAccount)
+    #expect(await other.requests.isEmpty)
+
+    try await moved.startNewJournal()
+    #expect(try watch.store.accountID() == "user_2")
+    #expect(await other.log.count == 3)
+    #expect(moved.counts == .init(total: 3, stored: 3))
+    #expect(try watch.database.fetchAll() == before)
+  }
+
+  @Test("an account the server never answered for doesn't claim the journal")
+  func claims() async throws {
+    let watch = try Watch()
+    try watch.log()
+    await watch.server.fail(1, with: JournalSyncError.notAllowed)
+    await #expect(throws: JournalSyncError.self) { try await watch.sync.sync() }
+    #expect(try watch.store.accountID() == nil)
+    #expect(try watch.store.pause() != nil)
+
+    await watch.signIn.become(Watch.signedIn("user_2"))
+    try await watch.sync.sync(isAsked: true)
+    #expect(watch.sync.status == .upToDate)
+    #expect(try watch.store.accountID() == "user_2")
+  }
+
+  @Test("an entry logged while the watch checks for changes goes right after")
+  func loggedMeanwhile() async throws {
+    let watch = try Watch()
+    try watch.log()
+    try await watch.sync.sync()
+    let isLogged = Flag()
+    await watch.server.run { @MainActor in
+      if !isLogged.isSet { isLogged.isSet = true; _ = try? watch.log() }
+    }
+    try await watch.sync.sync()
+    #expect(watch.sync.status == .upToDate)
+    #expect(await watch.server.sent == [1, 1])
+    #expect(watch.sync.counts == .init(total: 2, stored: 2))
+  }
+
+  @Test("sends fewer at once when the server asks for that")
+  func tooMany() async throws {
+    let watch = try Watch()
+    try watch.log(130)
+    await watch.server.take(atMost: 50)
+    try await watch.sync.sync()
+    #expect(await watch.server.sent == [130, 65, 32, 32, 32, 32, 2])
+    #expect(watch.sync.counts == .init(total: 130, stored: 130))
+  }
+
+  @Test("tries again by itself when the pause is over", .timeLimit(.minutes(1)))
+  func triesAgain() async throws {
+    let clock = Watch.Hands()
+    let watch = try Watch(clock: clock) { seconds in await MainActor.run { clock.now += seconds } }
+    try watch.log()
+    await watch.server.fail(3)
+    await #expect(throws: URLError.self) { try await watch.sync.sync() }
+    await watch.waitUntilUpToDate()
+    #expect(await watch.server.requests.count == 5)
+    #expect(clock.now.timeIntervalSince(Watch.start).rounded() == 30 + 60 + 120)
+  }
+
+  @Test("a journal from the first versions takes an entry without a feeling", arguments: [1, 2, 7])
+  func oldJournal(version: Int) async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let path = folder.appending(path: "journal.sqlite").path
+    try EarlierJournal.create(version: version, at: path)
+    let watch = try Watch(path: path)
+    let before = try watch.database.fetchAll()
+    #expect(before.count == 2)
+    var bare = put()
+    bare.curriculumID = nil
+    await watch.server.add(bare)
+    try await watch.sync.sync()
+
+    #expect(watch.sync.status == .upToDate)
+    let added = try #require(try watch.database.fetch(id: bare.entryID))
+    #expect(added.curriculumID == nil)
+    #expect(try watch.database.fetchAll().filter { $0.id != bare.entryID } == before)
+    #expect(await watch.server.log.count == 3)
+    watch.database.close()
+  }
+
+  @Test("a row whose ID can't be read doesn't hold up the others")
+  func damagedID() async throws {
+    let watch = try Watch()
+    try watch.log(2)
+    try watch.database.execRaw("UPDATE journal_entry SET id = 'damaged' WHERE created_at = (SELECT min(created_at) FROM journal_entry)")
+    try await watch.sync.sync()
+    #expect(watch.sync.status == .upToDate)
+    #expect(watch.sync.counts == .init(total: 2, stored: 1))
+  }
+
   @Test("an answer that comes after signing out is dropped")
   func signedOutMeanwhile() async throws {
     let watch = try Watch()
@@ -426,8 +555,7 @@ struct JournalSyncTests {
     #expect(await watch.server.log.isEmpty)
     #expect(try watch.database.count() == 4)
 
-    try watch.store.startOver()
-    try await watch.sync.sync(isAsked: true)
+    try await watch.sync.startNewJournal()
     #expect(await watch.server.log.count == 4)
     #expect(watch.sync.counts == .init(total: 4, stored: 4))
   }
@@ -489,26 +617,42 @@ struct JournalSyncTests {
     }
   }
 
-  @Test("syncs at launch, after signing in, and when the network comes back")
-  func whenItSyncs() async throws {
+  @Test("syncs after signing in", .timeLimit(.minutes(1)))
+  func signingIn() async throws {
     let watch = try Watch(state: .signedOut)
+    watch.sync.start(isConnected: Empty())
+    await watch.signIn.waitForListener()
+    await watch.signIn.become(Watch.signedIn("user_1"))
+    await watch.waitUntilUpToDate()
+    #expect(await watch.server.requests.count == 1)
+  }
+
+  @Test("syncs at launch", .timeLimit(.minutes(1)))
+  func launch() async throws {
+    let watch = try Watch()
+    watch.sync.start(isConnected: Empty())
+    await watch.waitUntilUpToDate()
+    #expect(await watch.server.requests.count == 1)
+  }
+
+  @Test("a pause ends when the network comes back, and not at launch", .timeLimit(.minutes(1)))
+  func networkReturns() async throws {
+    let watch = try Watch()
+    await watch.server.fail(1)
+    await #expect(throws: URLError.self) { try await watch.sync.sync() }
+
     let network = CurrentValueSubject<Bool, Never>(false)
-    func waitUntilUpToDate(after requests: Int) async {
-      while await watch.server.requests.count < requests || watch.sync.status != .upToDate {
-        await Task.yield()
-      }
-    }
     watch.sync.start(isConnected: network)
     network.send(true)
     network.send(true)
-    await watch.signIn.waitForListener()
-    await watch.signIn.become(Watch.signedIn("user_1"))
-    await waitUntilUpToDate(after: 1)
-    #expect(await watch.server.requests.count == 1, "the first look at the network isn't a reason")
+    for _ in 1 ... 200 {
+      await Task.yield()
+    }
+    #expect(await watch.server.requests.count == 1)
 
     network.send(false)
     network.send(true)
-    await waitUntilUpToDate(after: 2)
+    await watch.waitUntilUpToDate()
     #expect(await watch.server.requests.count == 2)
   }
 
@@ -546,6 +690,9 @@ struct JournalSyncTests {
     #expect(await server.log.count == journals[0].count)
   }
 }
+
+@MainActor
+private final class Flag { var isSet = false }
 
 /// The old upload, which must stay unused.
 private struct NoOldUpload: APIClientProtocol {

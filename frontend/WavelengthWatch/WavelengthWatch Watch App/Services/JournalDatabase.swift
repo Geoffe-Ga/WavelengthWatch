@@ -889,10 +889,10 @@ final class JournalDatabase {
     let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(statement, Int32(createdAtCol)))
     let userID = Int(sqlite3_column_int64(statement, Int32(userIdCol)))
 
-    // curriculum_id is now optional (can be NULL for REST entries)
-    let curriculumID = sqlite3_column_type(statement, Int32(curriculumIdCol)) != SQLITE_NULL
-      ? Int(sqlite3_column_int64(statement, Int32(curriculumIdCol)))
-      : nil
+    // curriculum_id is now optional (can be NULL for REST entries). Tables from
+    // before v3 can't hold NULL there, so sync writes 0, which no feeling has.
+    let storedCurriculumID = Int(sqlite3_column_int64(statement, Int32(curriculumIdCol)))
+    let curriculumID = storedCurriculumID == 0 ? nil : storedCurriculumID
 
     // Unrecognized initiated_by reads as self-initiated rather than failing the
     // whole fetch (#472), mirroring entry_type / sync_status resilience.

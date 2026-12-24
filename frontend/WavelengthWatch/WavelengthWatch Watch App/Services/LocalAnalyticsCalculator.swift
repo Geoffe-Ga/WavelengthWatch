@@ -70,7 +70,7 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
   /// - Parameters:
   ///   - catalog: The catalog response model containing all curriculum data.
   ///   - calendar: Says which day and hour an entry falls in.
-  init(catalog: CatalogResponseModel, calendar: Calendar = .current) {
+  init(catalog: CatalogResponseModel, calendar: Calendar = .autoupdatingCurrent) {
     self.calendar = calendar
     var curriculumDict: [Int: CurriculumInfo] = [:]
     var strategyDict: [Int: StrategyInfo] = [:]

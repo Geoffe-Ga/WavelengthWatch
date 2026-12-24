@@ -50,11 +50,16 @@ final class SyncSettings {
   /// Creates a SyncSettings instance with the specified persistence layer.
   ///
   /// - Parameters:
-  ///   - persistence: Storage backend (defaults to UserDefaults.standard)
+  ///   - persistence: Storage backend
   ///   - isReplaced: Whether signing in has taken over from this kind of sync
-  init(persistence: SyncSettingsPersisting = UserDefaults.standard, isReplaced: Bool? = nil) {
+  init(persistence: SyncSettingsPersisting, isReplaced: Bool = false) {
     self.persistence = persistence
-    self.isReplaced = isReplaced ?? Self.appHasAccounts
+    self.isReplaced = isReplaced
+  }
+
+  /// The settings this app runs with.
+  convenience init() {
+    self.init(persistence: UserDefaults.standard, isReplaced: Self.appHasAccounts)
   }
 
   /// Whether cloud sync is enabled.

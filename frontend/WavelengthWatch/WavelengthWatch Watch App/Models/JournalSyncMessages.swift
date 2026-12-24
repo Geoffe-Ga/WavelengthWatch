@@ -70,6 +70,8 @@ enum JournalSyncError: Error, Equatable {
   case readAgain
   /// The journal this watch has a copy of was erased.
   case gone
+  /// More changes at once than the server takes.
+  case tooMany
   /// Anything that may pass. The server can say how long to wait.
   case unavailable(retryAfter: TimeInterval?)
 }

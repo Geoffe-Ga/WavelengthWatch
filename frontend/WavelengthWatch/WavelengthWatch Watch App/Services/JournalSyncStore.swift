@@ -12,7 +12,14 @@ struct JournalSyncStore {
   static let longestPause: TimeInterval = 3600
   private static let firstPause: TimeInterval = 30
 
+  /// IDs that can be read. A row with a damaged one is skipped everywhere in
+  /// the app, and must not hold up the others here.
+  private static let readableID = "GLOB '" + "8-4-4-4-12".split(separator: "-")
+    .map { String(repeating: "[0-9A-Fa-f]", count: Int($0)!) }.joined(separator: "-") + "'"
+
   private let database: JournalDatabase
+  /// What stands for no feeling: tables made before version 3 can't hold NULL.
+  private var noFeeling: Int?
 
   /// - Throws: when the journal couldn't be prepared for sync.
   init(database: JournalDatabase) throws {
@@ -23,7 +30,7 @@ struct JournalSyncStore {
     try database.execRaw("""
       CREATE TABLE IF NOT EXISTS sync_state (
         id INTEGER PRIMARY KEY CHECK (id = 1),
-        account_id TEXT NOT NULL,
+        account_id TEXT,
         journal_id TEXT,
         cursor INTEGER NOT NULL DEFAULT 0,
         has_read_all INTEGER NOT NULL DEFAULT 0,
@@ -37,8 +44,13 @@ struct JournalSyncStore {
         is_listed INTEGER NOT NULL DEFAULT 0,
         is_deleted INTEGER NOT NULL DEFAULT 0
       );
+      INSERT OR IGNORE INTO sync_state (id) VALUES (1);
       CREATE INDEX IF NOT EXISTS idx_pending_change_entry ON pending_change(entry_id);
     """)
+    let isRequired = try rows(
+      "SELECT 1 FROM pragma_table_info('journal_entry') WHERE name = 'curriculum_id' AND \"notnull\" = 1"
+    ) { _ in true }
+    self.noFeeling = isRequired.isEmpty ? nil : 0
   }
 
   // MARK: - Whose journal this is
@@ -48,9 +60,9 @@ struct JournalSyncStore {
     try rows("SELECT account_id FROM sync_state") { $0.text(0) }.first ?? nil
   }
 
-  /// Ties the journal to an account. It never moves to another one.
+  /// Ties the journal to an account, unless it is tied to one already.
   func claim(for accountID: String) throws {
-    try run("INSERT OR IGNORE INTO sync_state (id, account_id) VALUES (1, ?)", [.text(accountID)])
+    try run("UPDATE sync_state SET account_id = ? WHERE account_id IS NULL", [.text(accountID)])
   }
 
   /// How much of which journal this watch has read.
@@ -80,13 +92,22 @@ struct JournalSyncStore {
   /// journal is read from the start and what it lacks is sent again. A change
   /// that the server still has keeps its ID, so it isn't stored twice.
   func startOver() throws {
+    try inTransaction { try forgetServer() }
+  }
+
+  /// Makes the entries here part of another journal, because the person said so.
+  func startNewJournal(for accountID: String) throws {
     try inTransaction {
-      try run("""
-        UPDATE sync_state SET journal_id = NULL, cursor = 0, has_read_all = 0, is_gone = 0,
-          failed_tries = 0, retry_at = NULL, is_servers_pause = 0
-      """)
-      try run("DELETE FROM stored_entry WHERE is_deleted = 0")
+      try forgetServer()
+      try run("UPDATE sync_state SET account_id = ?, is_gone = 0", [.text(accountID)])
+      // It may take what the other one refused.
+      try run("UPDATE pending_change SET rejected_reason = NULL")
     }
+  }
+
+  private func forgetServer() throws {
+    try run("UPDATE sync_state SET journal_id = NULL, cursor = 0, has_read_all = 0")
+    try run("DELETE FROM stored_entry WHERE is_deleted = 0")
   }
 
   // MARK: - What waits
@@ -99,7 +120,7 @@ struct JournalSyncStore {
     try run("""
       INSERT OR IGNORE INTO pending_change (change_id, entry_id, kind, queued_at)
       SELECT id, id, 'put', ? FROM journal_entry
-      WHERE deleted_at IS NULL
+      WHERE deleted_at IS NULL AND id \(Self.readableID)
         AND id NOT IN (SELECT entry_id FROM stored_entry)
         AND id NOT IN (SELECT entry_id FROM pending_change)
       ORDER BY created_at
@@ -127,7 +148,7 @@ struct JournalSyncStore {
         kind: .put,
         createdAt: row.real(3).map(Date.init(timeIntervalSince1970:)),
         utcOffsetMinutes: row.int(4),
-        curriculumID: row.int(5),
+        curriculumID: row.int(5).flatMap { $0 == 0 ? nil : $0 },
         secondaryCurriculumID: row.int(6),
         // A strategy someone added has a number only this watch knows.
         strategyID: row.int(7).flatMap { $0 > 0 ? $0 : nil },
@@ -247,7 +268,7 @@ struct JournalSyncStore {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'emotion', 'synced', ?, ?)
       ON CONFLICT (id) DO NOTHING
     """, [
-      id, .real(createdAt.timeIntervalSince1970), .int(userID), .int(change.curriculumID),
+      id, .real(createdAt.timeIntervalSince1970), .int(userID), .int(change.curriculumID ?? noFeeling),
       .int(change.secondaryCurriculumID), .int(change.strategyID),
       .text((change.initiatedBy ?? .self_initiated).rawValue),
       .int(change.utcOffsetMinutes), .text(change.source ?? "server"),
@@ -268,7 +289,7 @@ struct JournalSyncStore {
       WHERE id = ?1 AND deleted_at IS NULL
         AND id NOT IN (SELECT entry_id FROM pending_change)
     """, [
-      id, .real(createdAt.timeIntervalSince1970), .int(change.curriculumID),
+      id, .real(createdAt.timeIntervalSince1970), .int(change.curriculumID ?? noFeeling),
       .int(change.secondaryCurriculumID), .int(change.strategyID),
       .text(change.initiatedBy?.rawValue), .int(change.utcOffsetMinutes),
     ])

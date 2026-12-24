@@ -82,6 +82,7 @@ struct JournalSyncTransportTests {
     (403, nil, .notAllowed),
     (409, nil, .readAgain),
     (410, nil, .gone),
+    (413, nil, .tooMany),
     (429, "12", .unavailable(retryAfter: 12)),
     (503, "30", .unavailable(retryAfter: 30)),
     (500, nil, .unavailable(retryAfter: nil)),

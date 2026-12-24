@@ -32,6 +32,7 @@ struct JournalSyncServer: JournalSyncTransport {
     case 401, 403: throw JournalSyncError.notAllowed
     case 409: throw JournalSyncError.readAgain
     case 410: throw JournalSyncError.gone
+    case 413: throw JournalSyncError.tooMany
     default:
       let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
       throw JournalSyncError.unavailable(retryAfter: wait)

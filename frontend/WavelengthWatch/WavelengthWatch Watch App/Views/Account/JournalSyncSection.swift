@@ -15,19 +15,24 @@ struct JournalSyncSection: View {
       .accessibilityElement(children: .combine)
 
       switch sync.status {
-      case .waiting:
+      case .waiting(_, canAsk: true):
         Button("Try now") { sync.syncSoon(isAsked: true) }
       case .gone:
         Button("Send as a new journal") { isConfirmingNewJournal = true }
+      case .differentAccount:
+        Button("Use this account instead") { isConfirmingNewJournal = true }
       default:
         EmptyView()
       }
     }
-    .alert("Send as a new journal?", isPresented: $isConfirmingNewJournal) {
-      Button("Send") { sync.startNewJournal() }
+    .alert("Send every entry?", isPresented: $isConfirmingNewJournal) {
+      Button("Send") {
+        // What went wrong is in its status.
+        Task { try? await sync.startNewJournal() }
+      }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Every entry on this watch goes to your account.")
+      Text("Every entry on this watch goes to the account you're signed in to. Do this only if they are all yours.")
     }
 
     if !sync.refusals.isEmpty {

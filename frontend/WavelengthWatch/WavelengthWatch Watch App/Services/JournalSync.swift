@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import OSLog
 
 /// Keeps the watch's journal and the signed-in person's journal the same.
 @MainActor
@@ -9,8 +10,9 @@ final class JournalSync: ObservableObject {
     case idle
     case sending
     case upToDate
-    /// Something went wrong. The next try is at the earliest then.
-    case waiting(until: Date?)
+    /// Something went wrong. It tries again then, or sooner when asked, unless
+    /// it was the server that said how long to wait.
+    case waiting(until: Date, canAsk: Bool)
     /// The server doesn't accept the sign-in.
     case notAllowed
     /// The entries here went to another account, so nothing is sent.
@@ -39,7 +41,10 @@ final class JournalSync: ObservableObject {
   private let userID: Int
   private let now: () -> Date
   private let timeZone: () -> TimeZone
+  private let sleep: @Sendable (TimeInterval) async throws -> Void
+  private let logger = Logger(subsystem: "com.wavelengthwatch.watch", category: "JournalSync")
   private var isRunning = false
+  private var retry: Task<Void, Never>?
   private var signInWatch: Task<Void, Never>?
   private var connectionWatch: AnyCancellable?
 
@@ -49,7 +54,8 @@ final class JournalSync: ObservableObject {
     transport: JournalSyncTransport,
     userID: Int,
     now: @escaping () -> Date = Date.init,
-    timeZone: @escaping () -> TimeZone = { .current }
+    timeZone: @escaping () -> TimeZone = { .current },
+    sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
   ) {
     self.signIn = signIn
     self.store = store
@@ -57,10 +63,12 @@ final class JournalSync: ObservableObject {
     self.userID = userID
     self.now = now
     self.timeZone = timeZone
+    self.sleep = sleep
   }
 
   deinit {
     signInWatch?.cancel()
+    retry?.cancel()
   }
 
   // MARK: - When
@@ -95,10 +103,22 @@ final class JournalSync: ObservableObject {
     Task { try? await sync(isAsked: isAsked) }
   }
 
-  /// Sends the entries here as a new journal, after the old one was erased.
-  func startNewJournal() {
-    guard (try? store.startOver()) != nil else { return }
-    syncSoon(isAsked: true)
+  /// Sends every entry here to the account signed in now, after the old
+  /// journal was erased or someone chose to use another account.
+  func startNewJournal() async throws {
+    guard !isRunning, case let .signedIn(account) = await signIn.state else { return }
+    try store.startNewJournal(for: account.id)
+    try await sync(isAsked: true)
+  }
+
+  private func wait(until time: Date, canAsk: Bool) {
+    status = .waiting(until: time, canAsk: canAsk)
+    retry?.cancel()
+    let pause = max(0, time.timeIntervalSince(now()))
+    retry = Task { [weak self, sleep] in
+      guard await (try? sleep(pause)) != nil, !Task.isCancelled else { return }
+      self?.syncSoon()
+    }
   }
 
   // MARK: - Syncing
@@ -116,8 +136,7 @@ final class JournalSync: ObservableObject {
       status = .idle
       return
     }
-    try store.claim(for: account.id)
-    guard try store.accountID() == account.id else {
+    guard try [nil, account.id].contains(store.accountID()) else {
       status = .differentAccount
       return
     }
@@ -126,36 +145,46 @@ final class JournalSync: ObservableObject {
       return
     }
     if let pause = try store.pause(), pause.until > now(), pause.isServers || !isAsked {
-      status = .waiting(until: pause.until)
+      wait(until: pause.until, canAsk: !pause.isServers)
       return
     }
 
     do {
       try await exchangeAll(as: account)
     } catch {
-      var wait: TimeInterval?
-      if case let .unavailable(retryAfter) = error as? JournalSyncError { wait = retryAfter }
-      if error as? JournalSyncError == .gone {
-        try store.markGone()
-        status = .gone
-      } else {
-        try store.recordFailedTry(now: now(), retryAfter: wait)
-        status = try error as? JournalSyncError == .notAllowed
-          ? .notAllowed : .waiting(until: store.pause()?.until)
-      }
+      // What kind of error, and never what it says: that could be an entry.
+      logger.warning("Sync stopped: \(String(describing: type(of: error)), privacy: .public)")
+      try stopped(by: error as? JournalSyncError)
       throw error
+    }
+  }
+
+  private func stopped(by error: JournalSyncError?) throws {
+    if error == .gone {
+      try store.markGone()
+      status = .gone
+      return
+    }
+    var retryAfter: TimeInterval?
+    if case let .unavailable(seconds) = error { retryAfter = seconds }
+    try store.recordFailedTry(now: now(), retryAfter: retryAfter)
+    if error == .notAllowed {
+      status = .notAllowed
+    } else if let pause = try store.pause() {
+      wait(until: pause.until, canAsk: !pause.isServers)
     }
   }
 
   private func exchangeAll(as account: SignInAccount) async throws {
     var hasStartedOver = false
+    var limit = Self.batchSize
     var hasMore = true
     while hasMore {
       let place = try store.place()
       // The whole journal is read before anything is sent. If another device
       // erased it, this is what tells an old copy from a new one.
       if place.hasReadAll { try store.queueUnsentEntries(now: now()) }
-      let changes = try place.hasReadAll ? store.waitingChanges(limit: Self.batchSize) : []
+      let changes = try place.hasReadAll ? store.waitingChanges(limit: limit) : []
       status = .sending
       try count()
 
@@ -168,6 +197,9 @@ final class JournalSync: ObservableObject {
         try store.startOver()
         hasStartedOver = true
         continue
+      } catch JournalSyncError.tooMany where changes.count > 1 {
+        limit = changes.count / 2
+        continue
       }
       // The person may have signed out while the answer was on its way.
       guard case .signedIn(account) = await signIn.state else {
@@ -175,15 +207,19 @@ final class JournalSync: ObservableObject {
         return
       }
 
+      try store.claim(for: account.id)
       try store.apply(response, to: changes, userID: userID, now: now())
       let hasMoved = !response.accepted.isEmpty || !response.rejected.isEmpty
         || response.cursor > place.cursor || (!place.hasReadAll && !response.more)
       // This also finds what was logged while the answer was on its way.
       if try store.place().hasReadAll { try store.queueUnsentEntries(now: now()) }
       hasMore = try response.more || store.waitingCount() > 0
-      if hasMore, !hasMoved { throw JournalSyncError.unavailable(retryAfter: nil) }
+      // With nothing sent and nothing more to read, what waits was only just
+      // logged and goes next.
+      if hasMore, !hasMoved, response.more || !changes.isEmpty { throw JournalSyncError.unavailable(retryAfter: nil) }
     }
     try store.recordSuccess()
+    retry?.cancel()
     status = .upToDate
   }
 
