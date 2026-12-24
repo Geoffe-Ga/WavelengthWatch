@@ -8,12 +8,12 @@ struct JournalSyncTransportTests {
   private static let empty = #"{"journal":"\#(journal)","accepted":[],"rejected":[],"changes":[],"cursor":0,"more":false}"#
 
   private func exchange(
-    _ changes: [JournalChange] = [], with network: PretendNetwork, baseURL: String = "https://example.com"
+    _ changes: [JournalChange] = [], strategies: [OwnStrategyRecord]? = nil, with network: PretendNetwork, baseURL: String = "https://example.com"
   ) async throws -> JournalSyncResponse {
     let address = try #require(URL(string: baseURL))
     let transport = JournalSyncServer(baseURL: address) { try await network.send($0) }
     return try await transport.exchange(
-      JournalSyncRequest(journal: nil, cursor: 0, timeZone: "Europe/Berlin", changes: changes), token: "secret"
+      JournalSyncRequest(journal: nil, cursor: 0, timeZone: "Europe/Berlin", changes: changes, strategies: strategies), token: "secret"
     )
   }
 
@@ -45,6 +45,37 @@ struct JournalSyncTransportTests {
     #expect(changes[1] == [
       "kind": "delete", "change_id": gone.changeID.uuidString, "entry_id": gone.entryID.uuidString,
     ])
+  }
+
+  @Test("strategies go beside the changes, and are read from there")
+  func strategies() async throws {
+    let (id, other) = (UUID(), UUID())
+    let network = PretendNetwork(200, #"""
+    {"journal": "\#(Self.journal)", "accepted": [], "rejected": [], "changes": [], "cursor": 0, "more": false,
+     "strategies": [{"own_strategy_id": "\#(other.uuidString.lowercased())", "strategy_id": 41, "name": "Ritual",
+       "color": "Purple", "phase_id": 1, "created_at": "2026-12-20T15:30:15Z",
+       "changed_at": "2026-12-21T15:30:15.123456Z", "archived": true}],
+     "rejected_strategies": [{"index": 0, "reason": "bad_name"}]}
+    """#)
+    let mine = OwnStrategyRecord(
+      ownStrategyID: id, name: "Dog walk", color: "Green", phaseID: 2,
+      createdAt: Date(timeIntervalSince1970: 1_780_000_000), changedAt: Date(timeIntervalSince1970: 1_780_000_000.25),
+      isArchived: false
+    )
+    let change = JournalChange(changeID: UUID(), entryID: UUID(), kind: .put, ownStrategyID: id)
+    let answer = try await exchange([change], strategies: [mine], with: network)
+
+    let data = try #require(await network.requests.first?.httpBody)
+    let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(body["strategies"] as? [NSDictionary] == [[
+      "own_strategy_id": id.uuidString, "name": "Dog walk", "color": "Green", "phase_id": 2,
+      "created_at": "2026-05-28T20:26:40.000Z", "changed_at": "2026-05-28T20:26:40.250Z", "archived": false,
+    ]])
+    #expect((body["changes"] as? [NSDictionary])?.first?["own_strategy_id"] as? String == id.uuidString)
+    #expect(answer.strategies?.map(\.ownStrategyID) == [other])
+    #expect(answer.strategies?.map(\.strategyID) == [41])
+    #expect(answer.strategies?.map(\.isArchived) == [true])
+    #expect(answer.rejectedStrategies == [.init(index: 0, reason: "bad_name")])
   }
 
   @Test("reads what the server writes")

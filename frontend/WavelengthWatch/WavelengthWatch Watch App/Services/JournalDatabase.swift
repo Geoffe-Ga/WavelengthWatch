@@ -71,6 +71,10 @@ final class JournalDatabase {
   /// SQLite database pointer.
   private(set) var db: OpaquePointer?
 
+  /// Set once the journal syncs. Then each change to someone's own strategy is
+  /// kept with its time, and a removed one is never deleted.
+  var strategyClock: (() -> Date)?
+
   /// Path to the database file.
   let databasePath: String
 
@@ -143,6 +147,21 @@ final class JournalDatabase {
     guard let db else { return }
     sqlite3_close(db)
     self.db = nil
+  }
+
+  /// Does all of it or none of it.
+  func inTransaction(_ work: () throws -> Void) throws {
+    try execRaw("BEGIN IMMEDIATE")
+    do {
+      try work()
+      try execRaw("COMMIT")
+    } catch {
+      // Some failures end the transaction by themselves.
+      if sqlite3_get_autocommit(db) == 0 {
+        try execRaw("ROLLBACK")
+      }
+      throw error
+    }
   }
 
   /// Copies a journal that v8 is about to change. A new database has nothing

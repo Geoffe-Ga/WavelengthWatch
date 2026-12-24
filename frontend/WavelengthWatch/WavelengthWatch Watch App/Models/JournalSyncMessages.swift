@@ -15,6 +15,8 @@ struct JournalChange: Codable, Equatable {
   var curriculumID: Int?
   var secondaryCurriculumID: Int?
   var strategyID: Int?
+  /// One that the person added, which has no number that others know.
+  var ownStrategyID: UUID?
   var initiatedBy: InitiatedBy?
   /// Where the change came from. Only the server says so.
   var source: String?
@@ -28,7 +30,33 @@ struct JournalChange: Codable, Equatable {
     case curriculumID = "curriculum_id"
     case secondaryCurriculumID = "secondary_curriculum_id"
     case strategyID = "strategy_id"
+    case ownStrategyID = "own_strategy_id"
     case initiatedBy = "initiated_by"
+  }
+}
+
+/// A strategy that the person added or kept, as it stands.
+struct OwnStrategyRecord: Codable, Equatable {
+  let ownStrategyID: UUID
+  /// The number of one that used to be built in.
+  var strategyID: Int?
+  var name: String
+  var color: String
+  var phaseID: Int
+  let createdAt: Date
+  /// The latest change is the one that shows.
+  var changedAt: Date
+  /// Holds for good, on every device.
+  var isArchived: Bool
+
+  enum CodingKeys: String, CodingKey {
+    case name, color
+    case ownStrategyID = "own_strategy_id"
+    case strategyID = "strategy_id"
+    case phaseID = "phase_id"
+    case createdAt = "created_at"
+    case changedAt = "changed_at"
+    case isArchived = "archived"
   }
 }
 
@@ -40,16 +68,19 @@ struct JournalSyncRequest: Codable, Equatable {
   /// For entries that don't say how far they were from UTC.
   let timeZone: String
   let changes: [JournalChange]
+  /// The person's own that wait. With an empty list the answer has them all,
+  /// and with none it says nothing of them.
+  var strategies: [OwnStrategyRecord]?
 
   enum CodingKeys: String, CodingKey {
-    case journal, cursor, changes
+    case journal, cursor, changes, strategies
     case timeZone = "time_zone"
   }
 }
 
 struct JournalSyncResponse: Codable, Equatable {
   struct Rejection: Codable, Equatable {
-    /// The change's place in the request.
+    /// Its place in the request.
     let index: Int
     let reason: String
   }
@@ -60,6 +91,14 @@ struct JournalSyncResponse: Codable, Equatable {
   let changes: [JournalChange]
   let cursor: Int
   let more: Bool
+  /// All of the person's own, if the request asked.
+  var strategies: [OwnStrategyRecord]?
+  var rejectedStrategies: [Rejection]?
+
+  enum CodingKeys: String, CodingKey {
+    case journal, accepted, rejected, changes, cursor, more, strategies
+    case rejectedStrategies = "rejected_strategies"
+  }
 }
 
 /// Why there was no answer that can be used.

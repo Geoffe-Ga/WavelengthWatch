@@ -13,8 +13,8 @@ protocol CustomStrategyRepositoryProtocol {
   /// Adds the strategy, or replaces the one with the same id.
   func saveCustomStrategy(_ strategy: CustomStrategy) throws
 
-  /// Deletes the strategy, or archives it when a journal entry still needs
-  /// its name.
+  /// Deletes the strategy, or archives it when a journal entry or another
+  /// device still needs its name.
   func removeCustomStrategy(id: Int) throws
 }
 
@@ -65,6 +65,14 @@ extension JournalDatabase {
   }
 
   func saveCustomStrategy(_ strategy: CustomStrategy) throws {
+    guard let strategyClock else { return try write(strategy) }
+    try inTransaction {
+      try write(strategy)
+      try recordChange(toStrategy: strategy.id, now: strategyClock())
+    }
+  }
+
+  private func write(_ strategy: CustomStrategy) throws {
     let sql = """
       INSERT OR REPLACE INTO custom_strategy
         (id, uuid, name, color, phase_id, created_at, is_archived)
@@ -83,6 +91,16 @@ extension JournalDatabase {
   }
 
   func removeCustomStrategy(id: Int) throws {
+    if let strategyClock {
+      try inTransaction {
+        try withStatement("UPDATE custom_strategy SET is_archived = 1 WHERE id = ?") { statement in
+          sqlite3_bind_int64(statement, 1, Int64(id))
+          try finish(statement)
+        }
+        try recordChange(toStrategy: id, now: strategyClock())
+      }
+      return
+    }
     // Archive first: the delete below only touches a row no entry points at,
     // so a strategy is never lost between the two statements.
     let archiveSQL = """
@@ -98,6 +116,22 @@ extension JournalDatabase {
         sqlite3_bind_int64(statement, 1, Int64(id))
         try finish(statement)
       }
+    }
+  }
+
+  /// Makes the strategy wait to be sent. Clocks differ, so a change always
+  /// counts as later than the one it replaces.
+  private func recordChange(toStrategy id: Int, now: Date) throws {
+    let sql = """
+      INSERT INTO own_strategy_sync (uuid, changed_at)
+      SELECT uuid, created_at FROM custom_strategy WHERE id = ?1
+      ON CONFLICT (uuid) DO UPDATE SET
+        changed_at = max(?2, changed_at + \(JournalSyncStore.justAfter)), is_waiting = 1, rejected_reason = NULL
+    """
+    try withStatement(sql) { statement in
+      sqlite3_bind_int64(statement, 1, Int64(id))
+      sqlite3_bind_double(statement, 2, now.timeIntervalSince1970)
+      try finish(statement)
     }
   }
 

@@ -7,6 +7,7 @@ struct OwnStrategyFormView: View {
   private let strategy: CustomStrategy?
 
   @EnvironmentObject private var viewModel: ContentViewModel
+  @EnvironmentObject private var account: AccountViewModel
   @Environment(\.dismiss) private var dismiss
 
   @State private var name: String
@@ -31,13 +32,19 @@ struct OwnStrategyFormView: View {
     _color = State(initialValue: strategy.color)
   }
 
+  static func whereWordsGo(hasAccounts: Bool) -> String {
+    hasAccounts
+      ? "Your words stay on this watch, and in your account while you're signed in."
+      : "Your words stay on this watch."
+  }
+
   var body: some View {
     Form {
       Section {
         TextField("What helps you?", text: $name)
           .accessibilityLabel("Strategy name")
       } footer: {
-        Text("Your words stay on this watch.")
+        Text(Self.whereWordsGo(hasAccounts: account.isAvailable))
       }
 
       Section {

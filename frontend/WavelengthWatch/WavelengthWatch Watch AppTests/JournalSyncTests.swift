@@ -9,6 +9,7 @@ actor PretendServer: JournalSyncTransport {
   private(set) var journal: UUID?
   private(set) var log: [JournalChange] = []
   private(set) var requests: [JournalSyncRequest] = []
+  private(set) var strategies: [OwnStrategyRecord] = []
   private var isRestored = false
   private var failures: [any Error] = []
   private var lostAnswers = 0
@@ -29,24 +30,60 @@ actor PretendServer: JournalSyncTransport {
   func take(atMost limit: Int) { self.limit = limit }
   func loseAnswers(_ times: Int) { lostAnswers = times }
   func refuse(_ id: UUID, _ reason: String) { refused[id] = reason }
+  func takeAll() { refused = [:] }
+  func forgetStrategies() { strategies = [] }
   func ignoreEverything() { ignoresEverything = true }
+
+  /// Starts a journal, as a first sync does.
+  func open() -> UUID {
+    let journal = journal ?? UUID()
+    self.journal = journal
+    return journal
+  }
+
   func run(beforeAnswer work: @escaping @Sendable () async -> Void) { beforeAnswer = work }
   func runBeforeFailing(_ work: @escaping @Sendable () async -> Void) { beforeFailing = work }
   func add(_ change: JournalChange) { log.append(change) }
 
+  func add(_ strategy: OwnStrategyRecord) { _ = keep(strategy) }
+
   func erase() {
-    (journal, log) = (nil, [])
+    (journal, log, strategies) = (nil, [], [])
   }
 
-  /// Puts back a backup that has only the first changes.
-  func restore(first count: Int) {
+  /// Puts back a backup that has only the first changes, and these strategies.
+  func restore(first count: Int, strategies: [OwnStrategyRecord] = []) {
     (journal, log, isRestored) = (UUID(), Array(log.prefix(count)), true)
+    self.strategies = strategies
+  }
+
+  /// The latest change to one shows, and an archived one stays archived. One
+  /// that used to be built in is also known by its number.
+  private func keep(_ sent: OwnStrategyRecord) -> String? {
+    if let reason = refused[sent.ownStrategyID] { return reason }
+    guard let index = strategies.firstIndex(where: {
+      $0.ownStrategyID == sent.ownStrategyID || ($0.strategyID != nil && $0.strategyID == sent.strategyID)
+    }) else {
+      if strategies.count >= 500 { return "strategies_full" }
+      strategies.append(sent)
+      return nil
+    }
+    let isArchived = strategies[index].isArchived || sent.isArchived
+    if sent.changedAt > strategies[index].changedAt {
+      strategies[index].name = sent.name
+      strategies[index].color = sent.color
+      strategies[index].phaseID = sent.phaseID
+      strategies[index].changedAt = sent.changedAt
+    }
+    strategies[index].isArchived = isArchived
+    return nil
   }
 
   func exchange(_ request: JournalSyncRequest, token: String) async throws -> JournalSyncResponse {
     #expect(token == "token")
     #expect(request.timeZone == "Asia/Kolkata")
     #expect(request.changes.count <= 200)
+    #expect((request.strategies?.count ?? 0) <= 500)
     if request.changes.count > limit {
       requests.append(request)
       throw JournalSyncError.tooMany
@@ -81,13 +118,17 @@ actor PretendServer: JournalSyncTransport {
       let isDeleted = log.contains { $0.entryID == change.entryID && $0.kind == .delete }
       if !isDeleted, !log.contains(where: { $0.changeID == change.changeID }) { log.append(change) }
     }
+    let rejectedStrategies = request.strategies?.enumerated().compactMap { index, one in
+      keep(one).map { JournalSyncResponse.Rejection(index: index, reason: $0) }
+    }
     if lostAnswers > 0 { lostAnswers -= 1; throw URLError(.timedOut) }
+    let shelf = request.strategies == nil ? nil : strategies
     await beforeAnswer?()
     let news = Array(log.dropFirst(request.cursor).prefix(200))
     let cursor = request.cursor + news.count
     return JournalSyncResponse(
       journal: journal, accepted: accepted, rejected: rejected, changes: news, cursor: cursor,
-      more: cursor < log.count
+      more: cursor < log.count, strategies: shelf, rejectedStrategies: rejectedStrategies
     )
   }
 }
@@ -147,7 +188,7 @@ final class Watch {
     self.server = server
     self.signIn = PretendSignIn(state)
     try database.open()
-    self.store = try JournalSyncStore(database: database)
+    self.store = try JournalSyncStore(database: database, now: { [clock] in clock.now })
     self.sync = JournalSync(
       signIn: signIn, store: store, transport: server,
       userID: 7, now: { [clock] in clock.now }, timeZone: { TimeZone(identifier: "Asia/Kolkata")! },
@@ -745,7 +786,7 @@ private struct OldUploadOn: SyncSettingsPersisting {
 }
 
 /// The same numbers every time for the same seed.
-private struct Dice: RandomNumberGenerator {
+struct Dice: RandomNumberGenerator {
   var state: UInt64
   mutating func next() -> UInt64 {
     state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
