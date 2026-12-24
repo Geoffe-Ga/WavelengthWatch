@@ -138,6 +138,10 @@ or `goblin`. `time_zone` is the last one that the watch sent, for entries that d
 say how far they were from UTC. It is null until the first sync, and UTC until
 the watch has sent one.
 
+`GET /api/v2/journal/entries/{entry_id}` returns `time_zone` and that one `entry`,
+in the same form, for a device that corrects an entry without a copy of its own.
+It answers 404 for an entry that was deleted or never was.
+
 ## The history
 
 `GET /api/v2/journal/history?days=365`, from 7 to 730 days, today included.

@@ -478,6 +478,25 @@ def test_the_list_says_which_zone_to_read_it_in(api: TestClient) -> None:
     assert entries(api, GOBLIN)["time_zone"] == "America/Los_Angeles"
 
 
+def test_one_entry_reads_as_it_stands(api: TestClient) -> None:
+    def ask(entry_id: str, who: Any = WATCH) -> Any:
+        return api.get(f"/api/v2/journal/entries/{entry_id}", headers=who)
+
+    assert ask(A).status_code == 404
+    sync(api, put(A, 4), time_zone="America/Los_Angeles")
+    sync(api, put(A, 5), put(B, 6))
+    listed = {entry["entry_id"]: entry for entry in entries(api)["entries"]}
+
+    answer = ask(A, GOBLIN)
+
+    assert answer.json() == {"time_zone": "America/Los_Angeles", "entry": listed[A]}
+    assert listed[A]["curriculum_id"] == 5
+    assert ask(A, SOMEONE_ELSE).status_code == 404
+    sync(api, delete(A))
+    assert ask(A).json() == {"detail": "There is no such entry."}
+    assert ask("x").status_code == 422
+
+
 def test_the_list_takes_a_stretch_of_time(api: TestClient) -> None:
     sync(
         api,
@@ -512,7 +531,9 @@ def test_a_list_that_makes_no_sense_is_refused(
 # The switch
 
 
-@pytest.mark.parametrize(("method", "path"), [("POST", "sync"), ("GET", "entries")])
+@pytest.mark.parametrize(
+    ("method", "path"), [("POST", "sync"), ("GET", "entries"), ("GET", f"entries/{A}")]
+)
 def test_none_of_it_exists_while_the_journal_is_off(
     monkeypatch: pytest.MonkeyPatch, method: str, path: str
 ) -> None:
