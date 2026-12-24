@@ -98,7 +98,8 @@ missing. A request proves who is asking in one of two ways:
 
 - **The watch** sends a Clerk OAuth access token, checked against the keys Clerk
   publishes. Anyone who signs in has a journal, with no paid or invited check.
-- **Wavelength Goblin** sends a pass for one person and at most 60 seconds:
+- **Wavelength Goblin** sends a pass for one person and at most 60 seconds, like
+  the one in `tests/fixtures/goblin-pass.json`:
   `wavelength-pass-v1.<payload>.<signature>`. The payload is JSON in URL-safe
   base64 without padding, with `aud` (`wavelength-journal`), `sub`, `scopes`
   (`["read"]` or `["read", "write"]`), `iat` and `exp`. The signature is

@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from http.client import BadStatusLine, IncompleteRead
 from io import BytesIO
+from pathlib import Path
 from threading import Event
 from typing import Annotated, Any
 from urllib.error import URLError
@@ -42,7 +43,13 @@ from backend.journal.auth import Caller, RequestLimit, may_write, signed_in
 from backend.journal.models import ChangeSource, JournalAccount
 from backend.journal.settings import load_journal_settings
 from backend.journal.store import create_journal_tables
-from backend.journal.tokens import KeysUnavailable, Refused, fetch_key_set
+from backend.journal.tokens import (
+    GoblinPasses,
+    Identity,
+    KeysUnavailable,
+    Refused,
+    fetch_key_set,
+)
 
 STRANGER = ec.generate_private_key(ec.SECP256R1())
 
@@ -176,6 +183,20 @@ BAD_TOKENS = {
     "pass with nothing in it": "wavelength-pass-v1..",
     "pass cut short": goblin_pass()[:-1],
 }
+
+
+def test_the_goblins_own_example_is_accepted() -> None:
+    """The goblin's tests make this same pass, byte for byte."""
+
+    fixture = Path(__file__).parents[1] / "fixtures" / "goblin-pass.json"
+    example = json.loads(fixture.read_text("utf-8"))
+    passes = GoblinPasses(example["key"].encode())
+
+    identity = passes.check(example["pass"], example["issued_at"])
+
+    assert identity == Identity(example["person"], ChangeSource.GOBLIN, may_write=False)
+    with pytest.raises(Refused):
+        passes.check(example["pass"], example["expires_at"] + 5)
 
 
 @pytest.mark.parametrize("token", BAD_TOKENS.values(), ids=BAD_TOKENS.keys())
