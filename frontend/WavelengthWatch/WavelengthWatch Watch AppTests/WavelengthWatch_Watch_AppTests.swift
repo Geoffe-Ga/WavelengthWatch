@@ -120,6 +120,29 @@ struct JournalClientTests {
     let expected = Int("123456781234", radix: 16) ?? 0
     #expect(payload.userID == expected)
   }
+
+  /// The offset is the one in force on the entry's date, summer time included.
+  @Test(arguments: [(1_768_000_000.0, -480), (1_784_000_000.0, -420)])
+  func recordsTheOffsetWhereItWasLogged(timestamp: Double, offset: Int) async throws {
+    let suiteName = "JournalClientTests.offset"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defaults.removePersistentDomain(forName: suiteName)
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let losAngeles = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let repository = InMemoryJournalRepository()
+    let client = JournalClient(
+      apiClient: APIClientSpy(),
+      repository: repository,
+      syncSettings: SyncSettings(persistence: defaults),
+      dateProvider: { Date(timeIntervalSince1970: timestamp) },
+      timeZoneProvider: { losAngeles },
+      userDefaults: defaults
+    )
+
+    let entry = try await client.submit(curriculumID: 5, secondaryCurriculumID: nil, strategyID: nil)
+
+    #expect(try repository.fetch(id: entry.id)?.utcOffsetMinutes == offset)
+  }
 }
 
 struct ContentViewModelInitiationContextTests {

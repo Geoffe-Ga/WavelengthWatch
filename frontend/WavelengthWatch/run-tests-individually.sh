@@ -49,6 +49,7 @@ ALL_SUITES=(
   "JournalClientLocalFirstTests"
   "LocalJournalEntryTests"
   "JournalRepositoryTests"
+  "JournalUpgradeTests"
   "CustomStrategyRepositoryTests"
   "CustomStrategyStoreTests"
   "OwnStrategiesTests"

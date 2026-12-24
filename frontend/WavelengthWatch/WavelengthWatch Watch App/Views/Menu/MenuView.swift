@@ -13,6 +13,10 @@ struct MenuView: View {
 
   var body: some View {
     List {
+      if let reason = viewModel.journalUpgradeFailureReason {
+        JournalUpgradeNotice(reason: reason)
+      }
+
       // Log Emotion uses sheet presentation for modal flow
       // (other menu items use NavigationLink for settings navigation)
       Button {

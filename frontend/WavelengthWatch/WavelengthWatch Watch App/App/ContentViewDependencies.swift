@@ -108,7 +108,8 @@ struct ContentViewDependencies {
       initialLayerIndex: initialLayer,
       initialPhaseIndex: storedPhase,
       journalStorageIsEphemeral: journalStorageIsEphemeral,
-      journalStorageFailureReason: journalStorageFailureReason
+      journalStorageFailureReason: journalStorageFailureReason,
+      journalUpgradeFailureReason: (journalRepository as? JournalRepository)?.upgradeFailureReason
     )
     let flowCoordinator = FlowCoordinator(contentViewModel: viewModel)
     let syncSettingsViewModel = SyncSettingsViewModel(syncSettings: syncSettings)

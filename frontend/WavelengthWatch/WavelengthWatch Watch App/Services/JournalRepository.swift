@@ -71,6 +71,12 @@ final class JournalRepository: JournalRepositoryProtocol {
     self.database = database
   }
 
+  /// Why the journal couldn't be prepared for sync, when it couldn't. It keeps
+  /// working as before. Known once the repository is open.
+  var upgradeFailureReason: String? {
+    database.upgradeFailureReason
+  }
+
   /// Opens the database connection.
   ///
   /// Must be called before any other operations.
