@@ -156,3 +156,25 @@ both the server's tests and the watch's have to match them.
   the first.
 - A strategy that someone added is counted in `self_care.own` and never named.
 - `hours` has 24 counts, starting at midnight.
+
+## Taking a journal away
+
+`GET /api/v2/journal/export` returns what the server holds, as a file: `entries`
+as they stand, with each feeling's name, mode, phase and dosage and each
+strategy's name written out, and every one of the `changes`, with when it was
+received. Only the IDs that the server uses for the account itself are left out.
+At most five a minute, and then 429.
+
+`DELETE /api/v2/journal` removes the account and everything in it at once, and
+answers 204, also when there is nothing there. It can't be undone, so ask twice.
+Only the watch's sign-in may do it.
+
+Another device that syncs afterwards with the journal it had gets 410, and its
+changes are not stored. It must ask the person before it sends anything as a new
+journal. One case can't be told apart: a device whose very first sync got no
+answer, and that sends it again after another device erased the journal. So a
+device should ask for `journal` with an empty first sync before it sends anything.
+
+What a deleted entry said is removed 30 days after the delete. The delete stays,
+as random IDs, where it came from and a date, so that a device that has been away for months
+can't bring the entry back.

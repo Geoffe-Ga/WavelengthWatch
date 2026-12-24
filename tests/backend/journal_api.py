@@ -72,3 +72,16 @@ def entries(api: TestClient, who: Any = WATCH, **query: Any) -> Any:
 
 def feelings(api: TestClient, who: Any = WATCH, **query: Any) -> list[int | None]:
     return [entry["curriculum_id"] for entry in entries(api, who, **query)["entries"]]
+
+
+def wait_until_someone_waits_for_a_lock() -> None:
+    """Return once another connection is held up, however long that takes."""
+
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+    with database.engine.connect() as connection:
+        for _ in range(3000):
+            if connection.exec_driver_sql(waiting).scalar_one():
+                return
+            connection.exec_driver_sql("SELECT pg_sleep(0.01)")
+            connection.commit()
+    raise AssertionError("nobody waited for the lock")

@@ -27,6 +27,7 @@ from journal_api import (
     moment_ago,
     put,
     sync,
+    wait_until_someone_waits_for_a_lock,
 )
 from journal_sign_in import (
     NOW,
@@ -260,26 +261,13 @@ def test_the_goblin_cannot_change_an_entry_the_watch_is_adding(
         watch.flush()
         goblin = pool.submit(sync, api, change, who=GOBLIN)
         try:
-            _wait_until_someone_waits_for_a_lock()
+            wait_until_someone_waits_for_a_lock()
         finally:
             watch.commit()
         answer = goblin.result(timeout=30)
 
     assert [one["reason"] for one in answer["rejected"]] == ["not_added_here"]
     assert feelings(api) == [4]
-
-
-def _wait_until_someone_waits_for_a_lock() -> None:
-    """Return once another connection is held up, however long that takes."""
-
-    waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-    with database.engine.connect() as connection:
-        for _ in range(3000):
-            if connection.exec_driver_sql(waiting).scalar_one():
-                return
-            connection.exec_driver_sql("SELECT pg_sleep(0.01)")
-            connection.commit()
-    raise AssertionError("nobody waited for the lock")
 
 
 # What is turned down

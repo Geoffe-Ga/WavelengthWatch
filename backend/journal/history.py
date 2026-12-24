@@ -45,6 +45,10 @@ class Named:
     phase_id: int
     medicinal: bool = False
 
+    @property
+    def dosage(self) -> str:
+        return "Medicinal" if self.medicinal else "Toxic"
+
 
 @dataclass(frozen=True)
 class Catalog:
@@ -314,7 +318,7 @@ def _top_feelings(check_ins: Sequence[CheckIn], catalog: Catalog) -> list[Feelin
             name=feeling.name,
             layer_id=feeling.layer_id,
             phase_id=feeling.phase_id,
-            dosage="Medicinal" if feeling.medicinal else "Toxic",
+            dosage=feeling.dosage,
             count=count,
         )
         for feeling, count in _most_often(ids, catalog.feelings)

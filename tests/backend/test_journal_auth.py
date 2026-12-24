@@ -63,11 +63,11 @@ def api(clerk: SignInService, tmp_path) -> Iterator[TestClient]:
 
     @app.get("/journal")
     def read(caller: Annotated[Caller, Depends(signed_in)]) -> dict[str, str]:
-        return {"account": str(caller.account_id), "source": caller.source}
+        return {"subject": caller.subject, "source": caller.source}
 
     @app.post("/journal")
     def write(caller: Annotated[Caller, Depends(may_write)]) -> dict[str, str]:
-        return {"account": str(caller.account_id), "source": caller.source}
+        return {"subject": caller.subject, "source": caller.source}
 
     yield TestClient(app)
     engine.dispose()
@@ -214,22 +214,23 @@ def test_a_changed_payload_is_refused(clerk: SignInService) -> None:
         clerk.gate().identify(f"Bearer {version}.{payload}.{signature}")
 
 
-# Accounts and scopes over HTTP
+# Scopes over HTTP
 
 
-def test_one_person_has_one_account_from_the_watch_and_the_goblin(
-    api: TestClient,
-) -> None:
+def test_a_request_is_for_the_person_who_signed_in(api: TestClient) -> None:
     watch = api.post("/journal", headers=bearer(watch_token())).json()
     goblin = api.get("/journal", headers=bearer(goblin_pass())).json()
     other = api.get("/journal", headers=bearer(watch_token("user_b"))).json()
 
-    assert watch["account"] == goblin["account"] != other["account"]
-    assert (watch["source"], goblin["source"]) == ("watch", "goblin")
-    assert {(row.issuer, row.subject) for row in _accounts()} == {
-        (ISSUER, "user_a"),
-        (ISSUER, "user_b"),
-    }
+    assert watch == {"subject": "user_a", "source": "watch"}
+    assert goblin == {"subject": "user_a", "source": "goblin"}
+    assert other == {"subject": "user_b", "source": "watch"}
+
+
+def test_signing_in_alone_keeps_nothing_about_anyone(api: TestClient) -> None:
+    api.post("/journal", headers=bearer(watch_token()))
+
+    assert _accounts() == []
 
 
 def test_a_pass_to_read_cannot_write(api: TestClient) -> None:

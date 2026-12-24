@@ -19,8 +19,9 @@ from pydantic import (
 )
 
 from ..models import InitiatedBy
+from .history import Catalog
 from .models import ChangeKind, ChangeSource, JournalChange
-from .store import Delete, Put
+from .store import ChangeRow, Delete, Put
 
 
 class Reason(StrEnum):
@@ -160,16 +161,43 @@ class EntryOut(EntryFields):
     added_by: ChangeSource
 
 
+class ChangeKept(ChangeOut):
+    """One change with everything the server holds about it."""
+
+    received_at: datetime
+
+
+class FeelingOut(BaseModel):
+    curriculum_id: int
+    name: str
+    mode: str
+    phase: str
+    dosage: str
+
+
+class StrategyOut(BaseModel):
+    strategy_id: int
+    name: str
+
+
+class EntryWrittenOut(EntryOut):
+    """One entry as it stands, readable without the catalog."""
+
+    feeling: FeelingOut | None
+    second_feeling: FeelingOut | None
+    strategy: StrategyOut | None
+
+
 class EntriesOut(BaseModel):
     entries: list[EntryOut]
     more: bool
 
 
-def _fields(row: JournalChange) -> dict[str, Any]:
+def _fields(row: JournalChange | ChangeRow) -> dict[str, Any]:
     return {name: getattr(row, name) for name in EntryFields.model_fields}
 
 
-def change_out(row: JournalChange) -> ChangeOut:
+def change_out(row: JournalChange | ChangeRow) -> ChangeOut:
     return ChangeOut(
         seq=row.seq,
         change_id=row.change_id,
@@ -180,7 +208,40 @@ def change_out(row: JournalChange) -> ChangeOut:
     )
 
 
-def entry_out(row: JournalChange, added_by: ChangeSource) -> EntryOut:
+def change_kept(row: ChangeRow) -> ChangeKept:
+    return ChangeKept(received_at=row.received_at, **change_out(row).model_dump())
+
+
+def written_out(
+    row: ChangeRow, added_by: ChangeSource, catalog: Catalog
+) -> EntryWrittenOut:
+    strategy = catalog.strategies.get(row.strategy_id or 0)
+    return EntryWrittenOut(
+        **entry_out(row, added_by).model_dump(),
+        feeling=_feeling(row.curriculum_id, catalog),
+        second_feeling=_feeling(row.secondary_curriculum_id, catalog),
+        strategy=(
+            StrategyOut(strategy_id=row.strategy_id, name=strategy.name)
+            if row.strategy_id is not None and strategy is not None
+            else None
+        ),
+    )
+
+
+def _feeling(curriculum_id: int | None, catalog: Catalog) -> FeelingOut | None:
+    feeling = catalog.feelings.get(curriculum_id or 0)
+    if curriculum_id is None or feeling is None:
+        return None
+    return FeelingOut(
+        curriculum_id=curriculum_id,
+        name=feeling.name,
+        mode=catalog.modes[feeling.layer_id],
+        phase=catalog.phases[feeling.phase_id],
+        dosage=feeling.dosage,
+    )
+
+
+def entry_out(row: JournalChange | ChangeRow, added_by: ChangeSource) -> EntryOut:
     return EntryOut(entry_id=row.entry_id, added_by=added_by, **_fields(row))
 
 

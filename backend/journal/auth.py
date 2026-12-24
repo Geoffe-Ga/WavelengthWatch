@@ -10,7 +10,6 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from functools import partial
 from math import ceil
 from threading import Lock
@@ -23,7 +22,7 @@ from sqlmodel import Session
 from ..database import get_session
 from .models import ChangeSource
 from .settings import JournalSettings
-from .store import open_account
+from .store import find_account
 from .tokens import (
     LONGEST_TOKEN,
     GoblinPasses,
@@ -38,13 +37,20 @@ from .tokens import (
 logger = logging.getLogger(__name__)
 
 WINDOW_SECONDS = 60
+EXPORTS_PER_MINUTE = 5
 
 
 @dataclass(frozen=True)
 class Caller:
-    """The signed-in person's account, and what this request may do to it."""
+    """The signed-in person, and what this request may do to their journal.
 
-    account_id: UUID
+    ``account_id`` is empty for someone who has no journal, because they never
+    synced or have erased it. Only a sync makes one.
+    """
+
+    issuer: str
+    subject: str
+    account_id: UUID | None
     source: ChangeSource
     may_write: bool
 
@@ -98,6 +104,8 @@ class JournalGate:
         self.clock = clock
         self.ticks = ticks
         self.limit = RequestLimit(settings.requests_per_minute)
+        # A download of a long journal is far more work than anything else.
+        self.exports = RequestLimit(EXPORTS_PER_MINUTE)
         self._passes = GoblinPasses(settings.goblin_key)
         self._tokens = WatchTokens(
             settings.issuer,
@@ -138,6 +146,14 @@ def _identify(request: Request) -> Identity:
         ) from None
 
 
+def too_many_requests(wait: int) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail="Too many requests. Wait a moment.",
+        headers={"Retry-After": str(wait)},
+    )
+
+
 def signed_in(
     request: Request,
     identity: Annotated[Identity, Depends(_identify)],
@@ -148,16 +164,15 @@ def signed_in(
     gate: JournalGate = request.app.state.journal_gate
     wait = gate.limit.seconds_to_wait(identity.subject, gate.ticks())
     if wait:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many requests. Wait a moment.",
-            headers={"Retry-After": str(wait)},
-        )
-    now = datetime.fromtimestamp(gate.clock(), UTC)
-    account = open_account(session, gate.issuer, identity.subject, now)
-    account_id = account.id
-    session.commit()
-    return Caller(account_id, identity.source, identity.may_write)
+        raise too_many_requests(wait)
+    account = find_account(session, gate.issuer, identity.subject)
+    return Caller(
+        issuer=gate.issuer,
+        subject=identity.subject,
+        account_id=account.id if account else None,
+        source=identity.source,
+        may_write=identity.may_write,
+    )
 
 
 def may_write(caller: Annotated[Caller, Depends(signed_in)]) -> Caller:
@@ -171,4 +186,23 @@ def may_write(caller: Annotated[Caller, Depends(signed_in)]) -> Caller:
     return caller
 
 
-__all__ = ["Caller", "JournalGate", "RequestLimit", "may_write", "signed_in"]
+def may_erase(caller: Annotated[Caller, Depends(may_write)]) -> Caller:
+    """Let a request erase the journal, only from the person's own app."""
+
+    if caller.source is not ChangeSource.WATCH:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the watch app can erase your journal.",
+        )
+    return caller
+
+
+__all__ = [
+    "Caller",
+    "JournalGate",
+    "RequestLimit",
+    "may_erase",
+    "may_write",
+    "signed_in",
+    "too_many_requests",
+]
