@@ -273,6 +273,13 @@ final class ContentViewModel: ObservableObject {
     showOwnStrategies()
   }
 
+  /// Shows what sync changed.
+  @MainActor
+  func reloadOwnStrategies() {
+    customStrategyStore.reload()
+    showOwnStrategies()
+  }
+
   /// Rebuilds the visible catalog from the fetched one and the user's own
   /// strategies.
   @MainActor

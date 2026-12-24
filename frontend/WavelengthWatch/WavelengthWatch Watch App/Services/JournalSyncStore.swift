@@ -14,15 +14,16 @@ struct JournalSyncStore {
 
   /// IDs that can be read. A row with a damaged one is skipped everywhere in
   /// the app, and must not hold up the others here.
-  private static let readableID = "GLOB '" + "8-4-4-4-12".split(separator: "-")
+  static let readableID = "GLOB '" + "8-4-4-4-12".split(separator: "-")
     .map { String(repeating: "[0-9A-Fa-f]", count: Int($0)!) }.joined(separator: "-") + "'"
 
-  private let database: JournalDatabase
+  let database: JournalDatabase
   /// What stands for no feeling: tables made before version 3 can't hold NULL.
   private var noFeeling: Int?
 
+  /// - Parameter now: also tells when someone's own strategy changes from here on.
   /// - Throws: when the journal couldn't be prepared for sync.
-  init(database: JournalDatabase) throws {
+  init(database: JournalDatabase, now: @escaping () -> Date = Date.init) throws {
     guard database.hasSyncColumns else {
       throw JournalDatabaseError.invalidData("the journal isn't ready for sync")
     }
@@ -55,6 +56,8 @@ struct JournalSyncStore {
       "SELECT 1 FROM pragma_table_info('journal_entry') WHERE name = 'curriculum_id' AND \"notnull\" = 1"
     ) { _ in true }
     self.noFeeling = isRequired.isEmpty ? nil : 0
+    try prepareStrategies(now: now())
+    database.strategyClock = now
   }
 
   // MARK: - Whose journal this is
@@ -108,14 +111,14 @@ struct JournalSyncStore {
   /// journal is read from the start and what it lacks is sent again. A change
   /// that the server still has keeps its ID, so it isn't stored twice.
   func startOver() throws {
-    try inTransaction { try forgetServer() }
+    try database.inTransaction { try forgetServer() }
   }
 
   /// Makes the entries here part of another journal, because the person said so.
   ///
   /// - Parameter accountID: nil leaves them to whoever signs in next.
   func startNewJournal(for accountID: String?) throws {
-    try inTransaction {
+    try database.inTransaction {
       try forgetServer()
       try run("UPDATE sync_state SET account_id = ?, is_gone = 0", [.text(accountID)])
       try run("DELETE FROM last_sync")
@@ -125,24 +128,29 @@ struct JournalSyncStore {
   }
 
   /// Erases every entry, the copies of the journal beside it, and what the old
-  /// upload still had to send. Strategies someone added stay.
+  /// upload still had to send. Strategies someone added stay, but not those
+  /// they removed, whose names only the entries needed.
   ///
   /// The copies go first: if something fails, the journal itself is whole.
   func eraseEntries() throws {
     try JournalSafeCopy.removeAll(besideDatabaseAt: database.databasePath)
     // Writes over what it deletes.
     try database.execRaw("PRAGMA secure_delete = ON")
-    try inTransaction {
-      for table in ["journal_entry", "pending_change", "stored_entry", "last_sync", "sync_state"] {
+    try database.inTransaction {
+      for table in ["journal_entry", "pending_change", "stored_entry", "last_sync", "sync_state", "unnamed_strategy"] {
         try run("DELETE FROM \(table)")
       }
       try run("INSERT INTO sync_state (id) VALUES (1)")
+      try run("DELETE FROM custom_strategy WHERE is_archived = 1")
+      try run("DELETE FROM own_strategy_sync WHERE uuid NOT IN (SELECT uuid FROM custom_strategy)")
+      try makeStrategiesWait()
     }
   }
 
   private func forgetServer() throws {
-    try run("UPDATE sync_state SET journal_id = NULL, cursor = 0, has_read_all = 0")
+    try run("UPDATE sync_state SET journal_id = NULL, cursor = 0, has_read_all = 0, has_corrected = 0")
     try run("DELETE FROM stored_entry WHERE is_deleted = 0")
+    try makeStrategiesWait()
   }
 
   // MARK: - What waits
@@ -166,8 +174,10 @@ struct JournalSyncStore {
   func waitingChanges(limit: Int) throws -> [JournalChange] {
     try rows("""
       SELECT p.change_id, p.entry_id, p.kind, e.created_at, e.utc_offset_minutes, e.curriculum_id,
-        e.secondary_curriculum_id, e.strategy_id, e.initiated_by
+        e.secondary_curriculum_id, e.strategy_id, e.initiated_by, coalesce(c.uuid, u.own_strategy_id)
       FROM pending_change p LEFT JOIN journal_entry e ON e.id = p.entry_id
+        LEFT JOIN custom_strategy c ON c.id = e.strategy_id AND c.id < 0
+        LEFT JOIN unnamed_strategy u ON u.entry_id = e.id AND e.strategy_id IS NULL
       WHERE p.rejected_reason IS NULL AND (p.kind = 'delete' OR e.id IS NOT NULL)
       ORDER BY p.rowid LIMIT ?
     """, [.int(limit)]) { row -> JournalChange? in
@@ -187,6 +197,7 @@ struct JournalSyncStore {
         secondaryCurriculumID: row.int(6),
         // A strategy someone added has a number only this watch knows.
         strategyID: row.int(7).flatMap { $0 > 0 ? $0 : nil },
+        ownStrategyID: row.uuid(9),
         initiatedBy: row.text(8).flatMap(InitiatedBy.init(rawValue:)) ?? .self_initiated
       )
     }.compactMap(\.self)
@@ -264,9 +275,14 @@ struct JournalSyncStore {
   /// Takes in an answer, all of it or none of it, so that the cursor never
   /// passes a change this watch hasn't kept.
   ///
-  /// - Parameter sent: the changes it answers, in the order they were sent.
-  func apply(_ response: JournalSyncResponse, to sent: [JournalChange], userID: Int, now: Date) throws {
-    try inTransaction {
+  /// - Parameters:
+  ///   - sent: the changes it answers, in the order they were sent.
+  ///   - strategies: the same for someone's own strategies.
+  func apply(
+    _ response: JournalSyncResponse, to sent: [JournalChange], strategies: [OwnStrategyRecord] = [],
+    userID: Int, now: Date
+  ) throws {
+    try database.inTransaction {
       for id in response.accepted {
         try run("""
           INSERT OR IGNORE INTO stored_entry (entry_id)
@@ -280,9 +296,14 @@ struct JournalSyncStore {
           [.text(rejection.reason), .text(sent[rejection.index].changeID.uuidString)]
         )
       }
+      // First, because the entries name them.
+      if let list = response.strategies {
+        try applyStrategies(list, rejected: response.rejectedStrategies ?? [], to: strategies, now: now)
+      }
+      let hasCorrected = try hasCorrectedEntries()
       for change in response.changes {
         switch change.kind {
-        case .put: try applyPut(change, userID: userID)
+        case .put: try applyPut(change, userID: userID, hasCorrected: hasCorrected)
         case .delete: try applyDelete(change, now: now)
         }
       }
@@ -292,7 +313,10 @@ struct JournalSyncStore {
     }
   }
 
-  private func applyPut(_ change: JournalChange, userID: Int) throws {
+  /// - Parameter hasCorrected: whether everything from this watch now names its
+  ///   own strategy. Before that, a change without one may only mean that the
+  ///   version that sent it didn't know how to.
+  private func applyPut(_ change: JournalChange, userID: Int, hasCorrected: Bool) throws {
     let id = Value.text(change.entryID.uuidString)
     // A delete wins, whatever comes after it.
     guard try rows("SELECT 1 FROM stored_entry WHERE entry_id = ? AND is_deleted = 1", [id], { _ in () }).isEmpty
@@ -300,6 +324,7 @@ struct JournalSyncStore {
     guard let createdAt = change.createdAt else {
       throw JournalDatabaseError.invalidData("an entry without a date")
     }
+    let strategyID = try change.strategyID ?? change.ownStrategyID.flatMap(number(ofStrategy:))
     // Not `OR IGNORE`, which would also pass over an entry the table refuses.
     try run("""
       INSERT INTO journal_entry (
@@ -309,34 +334,37 @@ struct JournalSyncStore {
       ON CONFLICT (id) DO NOTHING
     """, [
       id, .real(createdAt.timeIntervalSince1970), .int(userID), .int(change.curriculumID ?? noFeeling),
-      .int(change.secondaryCurriculumID), .int(change.strategyID),
+      .int(change.secondaryCurriculumID), .int(strategyID),
       .text((change.initiatedBy ?? .self_initiated).rawValue),
       .int(change.utcOffsetMinutes), .text(change.source ?? "server"),
     ])
     // For an entry already here this is a correction, or the echo of what this
-    // watch sent. The echo must change nothing: the server may round the time,
-    // and doesn't know the strategies someone added here. A deleted entry stays
-    // deleted, and a change still waiting here will reach the server later and
-    // so be the current one.
+    // watch sent. The echo must change nothing: the server may round the time.
+    // A strategy that the server can't have been told of stays too. A deleted
+    // entry stays deleted, and a change still waiting here will reach the server
+    // later and so be the current one.
     try run("""
       UPDATE journal_entry SET
         created_at = CASE WHEN abs(created_at - ?2) < 1 THEN created_at ELSE ?2 END,
         curriculum_id = ?3,
         secondary_curriculum_id = ?4,
-        strategy_id = CASE WHEN ?5 IS NULL AND strategy_id < 0 THEN strategy_id ELSE ?5 END,
+        strategy_id = CASE WHEN ?5 IS NULL AND ?8 IS NULL AND strategy_id < 0 AND (?9 = 0 OR strategy_id NOT IN
+          (SELECT id FROM custom_strategy WHERE uuid \(Self.readableID))) THEN strategy_id ELSE ?5 END,
         initiated_by = coalesce(?6, initiated_by),
         utc_offset_minutes = coalesce(?7, utc_offset_minutes)
       WHERE id = ?1 AND deleted_at IS NULL
         AND id NOT IN (SELECT entry_id FROM pending_change)
     """, [
       id, .real(createdAt.timeIntervalSince1970), .int(change.curriculumID ?? noFeeling),
-      .int(change.secondaryCurriculumID), .int(change.strategyID),
+      .int(change.secondaryCurriculumID), .int(strategyID),
       .text(change.initiatedBy?.rawValue), .int(change.utcOffsetMinutes),
+      .text(change.ownStrategyID?.uuidString), .int(hasCorrected ? 1 : 0),
     ])
+    try rememberUnnamed(strategyID == nil ? change.ownStrategyID : nil, for: change.entryID)
     try run("""
-      INSERT INTO stored_entry (entry_id, is_listed) VALUES (?, 1)
-      ON CONFLICT (entry_id) DO UPDATE SET is_listed = 1
-    """, [id])
+      INSERT INTO stored_entry (entry_id, is_listed, names_own) VALUES (?1, 1, ?2)
+      ON CONFLICT (entry_id) DO UPDATE SET is_listed = 1, names_own = ?2
+    """, [id, .int(change.ownStrategyID == nil ? 0 : 1)])
   }
 
   /// Hides the entry and keeps the row. An entry this watch never had is
@@ -348,6 +376,7 @@ struct JournalSyncStore {
       [.real(now.timeIntervalSince1970), id]
     )
     try run("DELETE FROM pending_change WHERE entry_id = ?", [id])
+    try run("DELETE FROM unnamed_strategy WHERE entry_id = ?", [id])
     try run("""
       INSERT INTO stored_entry (entry_id, is_deleted) VALUES (?, 1)
       ON CONFLICT (entry_id) DO UPDATE SET is_deleted = 1
@@ -356,11 +385,11 @@ struct JournalSyncStore {
 
   // MARK: - SQLite
 
-  private enum Value {
+  enum Value {
     case text(String?), int(Int?), real(Double)
   }
 
-  private struct Row {
+  struct Row {
     let statement: OpaquePointer?
 
     private func isNull(_ column: Int32) -> Bool {
@@ -384,25 +413,11 @@ struct JournalSyncStore {
     }
   }
 
-  private func inTransaction(_ work: () throws -> Void) throws {
-    try database.execRaw("BEGIN IMMEDIATE")
-    do {
-      try work()
-      try database.execRaw("COMMIT")
-    } catch {
-      // Some failures end the transaction by themselves.
-      if sqlite3_get_autocommit(database.db) == 0 {
-        try database.execRaw("ROLLBACK")
-      }
-      throw error
-    }
-  }
-
-  private func run(_ sql: String, _ values: [Value] = []) throws {
+  func run(_ sql: String, _ values: [Value] = []) throws {
     _ = try rows(sql, values) { _ in () }
   }
 
-  private func rows<T>(_ sql: String, _ values: [Value] = [], _ read: (Row) -> T) throws -> [T] {
+  func rows<T>(_ sql: String, _ values: [Value] = [], _ read: (Row) -> T) throws -> [T] {
     guard let db = database.db else { throw JournalDatabaseError.databaseNotOpen }
     func failure() -> JournalDatabaseError {
       .failedToQuery(String(cString: sqlite3_errmsg(db)))

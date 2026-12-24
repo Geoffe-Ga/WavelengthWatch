@@ -22,6 +22,9 @@ final class CustomStrategyStore {
 
   private(set) var strategies: [CustomStrategy] = []
 
+  /// Called after the person added, changed or removed one.
+  var didChange: (() -> Void)?
+
   private let repository: CustomStrategyRepositoryProtocol
   private let userDefaults: UserDefaults
   private let dateProvider: () -> Date
@@ -43,6 +46,15 @@ final class CustomStrategyStore {
       self.strategies = try repository.fetchCustomStrategies()
     } catch {
       self.canAdopt = false
+      Self.logger.error("Loading custom strategies failed: \(error.localizedDescription, privacy: .public)")
+    }
+  }
+
+  /// Reads them again after sync changed them.
+  func reload() {
+    do {
+      strategies = try repository.fetchCustomStrategies()
+    } catch {
       Self.logger.error("Loading custom strategies failed: \(error.localizedDescription, privacy: .public)")
     }
   }
@@ -78,7 +90,9 @@ final class CustomStrategyStore {
     }
     guard !isTaken else { throw CustomStrategyError.alreadyInPhase }
 
-    let edited = strategies.first { $0.id == draft.id }
+    // Archiving holds on every device, so if another one archived it during
+    // the edit, what was typed becomes a new one.
+    let edited = strategies.first { $0.id == draft.id && !$0.isArchived }
     let replaced = edited.flatMap { !$0.isUserCreated && $0.name != name ? $0 : nil }
     let existing = replaced == nil ? edited : nil
     try persist(CustomStrategy(
@@ -91,6 +105,8 @@ final class CustomStrategyStore {
     ))
     if let replaced {
       try remove(id: replaced.id)
+    } else {
+      didChange?()
     }
   }
 
@@ -104,6 +120,7 @@ final class CustomStrategyStore {
       Self.logger.error("Removing a custom strategy failed: \(error.localizedDescription, privacy: .public)")
       throw CustomStrategyError.storageUnavailable
     }
+    didChange?()
   }
 
   // MARK: - Retired built-in strategies

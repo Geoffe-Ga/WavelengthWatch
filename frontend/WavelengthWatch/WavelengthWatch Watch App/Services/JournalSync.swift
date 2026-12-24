@@ -31,12 +31,17 @@ final class JournalSync: ObservableObject {
   }
 
   static let batchSize = 200
+  static let mostStrategies = 500
 
   @Published private(set) var status: Status = .idle
   @Published private(set) var counts = Counts()
   /// When both sides last had the same.
   @Published private(set) var lastSync: Date?
   @Published private(set) var refusals: [JournalSyncStore.Refusal] = []
+  @Published private(set) var refusedStrategies: [JournalSyncStore.RefusedStrategy] = []
+
+  /// Called when someone's own strategies changed here because of sync.
+  var strategiesDidChange: (() -> Void)?
 
   private let signIn: SignIn
   private let store: JournalSyncStore
@@ -151,7 +156,8 @@ final class JournalSync: ObservableObject {
   }
 
   /// Nothing is sent to the account again until the person says so. Without
-  /// entries here there is nothing to ask, and the next sign-in starts afresh.
+  /// entries or strategies here there is nothing to ask, and the next sign-in
+  /// starts afresh.
   ///
   /// - Returns: how many entries stay on this watch. Nil when there are none,
   ///   or when they go with another account and so aren't what was erased.
@@ -159,14 +165,14 @@ final class JournalSync: ObservableObject {
     guard try [nil, accountID].contains(store.accountID()) else { return nil }
     retry?.cancel()
     try count()
-    guard counts.total > 0 else {
+    guard try counts.total > 0 || store.hasStrategies() else {
       try store.startNewJournal(for: nil)
       return nil
     }
     try store.claim(for: accountID)
     try store.setPresence(.erased)
     status = .gone
-    return counts.total
+    return counts.total == 0 ? nil : counts.total
   }
 
   /// Erases every entry on this watch, and every copy of them.
@@ -178,6 +184,7 @@ final class JournalSync: ObservableObject {
       logger.error("Entries not erased: \(error.localizedDescription, privacy: .public)")
       throw error
     }
+    strategiesDidChange?()
     try count()
   }
 
@@ -253,6 +260,8 @@ final class JournalSync: ObservableObject {
     var hasStartedOver = false
     var limit = Self.batchSize
     var hasMore = true
+    // Once is enough to hear of all the strategies.
+    var hasStrategies = false
     while hasMore {
       guard !isStopped else {
         status = .idle
@@ -266,19 +275,23 @@ final class JournalSync: ObservableObject {
       let place = try store.place()
       // The whole journal is read before anything is sent. If another device
       // erased it, this is what tells an old copy from a new one.
-      if place.hasReadAll { try store.queueUnsentEntries(now: now()) }
-      let changes = try place.hasReadAll ? store.waitingChanges(limit: limit) : []
+      let canSend = try place.hasReadAll && store.hasCorrectedEntries()
+      if canSend { try store.queueUnsentEntries(now: now()) }
+      let changes = try canSend ? store.waitingChanges(limit: limit) : []
+      let strategies = try canSend ? store.waitingStrategies(limit: Self.mostStrategies) : []
       status = .sending
       try count()
 
       let response: JournalSyncResponse
       do {
         response = try await exchange(JournalSyncRequest(
-          journal: place.journal, cursor: place.cursor, timeZone: timeZone().identifier, changes: changes
+          journal: place.journal, cursor: place.cursor, timeZone: timeZone().identifier, changes: changes,
+          strategies: strategies.isEmpty && hasStrategies ? nil : strategies
         ))
       } catch JournalSyncError.readAgain where !hasStartedOver {
         try store.startOver()
         hasStartedOver = true
+        hasStrategies = false
         continue
       } catch JournalSyncError.tooMany where changes.count > 1 {
         limit = changes.count / 2
@@ -291,15 +304,20 @@ final class JournalSync: ObservableObject {
       }
 
       try store.claim(for: account.id)
-      try store.apply(response, to: changes, userID: userID, now: now())
+      let before = try store.database.fetchCustomStrategies()
+      try store.apply(response, to: changes, strategies: strategies, userID: userID, now: now())
+      if try store.database.fetchCustomStrategies() != before { strategiesDidChange?() }
+      hasStrategies = hasStrategies || response.strategies != nil
+      if !response.more { try store.correctEntries(now: now()) }
       let hasMoved = !response.accepted.isEmpty || !response.rejected.isEmpty
-        || response.cursor > place.cursor || (!place.hasReadAll && !response.more)
+        || response.cursor > place.cursor || (!canSend && !response.more)
+        || response.answers(strategies)
       // This also finds what was logged while the answer was on its way.
       if try store.place().hasReadAll { try store.queueUnsentEntries(now: now()) }
-      hasMore = try response.more || store.waitingCount() > 0
+      hasMore = try response.more || store.waitingCount() > 0 || !store.waitingStrategies(limit: 1).isEmpty
       // With nothing sent and nothing more to read, what waits was only just
       // logged and goes next.
-      if hasMore, !hasMoved, response.more || !changes.isEmpty { throw JournalSyncError.unavailable(retryAfter: nil) }
+      if hasMore, !hasMoved, response.more || !changes.isEmpty || !strategies.isEmpty { throw JournalSyncError.unavailable(retryAfter: nil) }
     }
     try store.recordSuccess(now: now())
     retry?.cancel()
@@ -316,6 +334,20 @@ final class JournalSync: ObservableObject {
   private func count() throws {
     counts = try Counts(total: store.entryCount(), stored: store.storedCount())
     refusals = try store.refusals()
+    refusedStrategies = try store.refusedStrategies()
     lastSync = try store.lastSync()
+  }
+}
+
+private extension JournalSyncResponse {
+  /// Whether something came of sending these. One that the server neither
+  /// lists nor refuses would be sent again forever.
+  func answers(_ sent: [OwnStrategyRecord]) -> Bool {
+    let isRefused = rejectedStrategies?.isEmpty == false
+    return isRefused || sent.contains { one in
+      strategies?.contains {
+        $0.ownStrategyID == one.ownStrategyID || ($0.strategyID != nil && $0.strategyID == one.strategyID)
+      } ?? false
+    }
   }
 }

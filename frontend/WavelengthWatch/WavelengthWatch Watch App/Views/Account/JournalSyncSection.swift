@@ -41,11 +41,24 @@ struct JournalSyncSection: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Every entry on this watch goes to the account you're signed in to. Do this only if they are all yours.")
+      Text(
+        "Every entry and strategy of yours on this watch goes to the account you're signed in to. "
+          + "Do this only if they are all yours."
+      )
     }
 
-    if !sync.refusals.isEmpty {
+    if !sync.refusals.isEmpty || !sync.refusedStrategies.isEmpty {
       Section("Not stored") {
+        ForEach(sync.refusedStrategies) { refusal in
+          VStack(alignment: .leading, spacing: 2) {
+            Text(refusal.name)
+              .font(.caption2)
+              .foregroundStyle(WLColorTokens.secondaryText)
+            Text(Self.explanation(ofStrategy: refusal.reason))
+              .font(.footnote)
+          }
+          .accessibilityElement(children: .combine)
+        }
         ForEach(sync.refusals) { refusal in
           VStack(alignment: .leading, spacing: 2) {
             if let date = refusal.date {
@@ -103,6 +116,14 @@ struct JournalSyncSection: View {
         + (counts.total == 0 ? "" : "Your entries are still on this watch. ") + "Nothing is sent."
     case .maybeGone:
       "You asked to delete your data, and no answer came. Nothing is sent. Delete it again to be sure."
+    }
+  }
+
+  static func explanation(ofStrategy reason: String) -> String {
+    switch reason {
+    case "bad_name": "The account can't use its name. Try another one."
+    case "strategies_full": "Your account has no room for more strategies."
+    default: explanation(of: reason)
     }
   }
 
