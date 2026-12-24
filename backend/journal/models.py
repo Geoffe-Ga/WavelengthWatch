@@ -139,11 +139,38 @@ class JournalChange(JournalTable, table=True):
     received_at: datetime = Field(sa_type=UTCDateTime)
 
 
+class OwnStrategy(JournalTable, table=True):
+    """A strategy that someone added, or kept when the app stopped offering it.
+
+    Kept as it stands and not as a list of changes: an entry says what happened,
+    and this only names what someone does.
+    """
+
+    __tablename__ = "journal_own_strategy"
+    __table_args__ = (
+        UniqueConstraint("account_id", "strategy_id", name="uq_journal_own_kept"),
+    )
+
+    account_id: UUID = Field(foreign_key="journal_account.id", primary_key=True)
+    own_strategy_id: UUID = Field(primary_key=True)
+    # Its number in the catalog, for one that the app used to offer.
+    strategy_id: int | None = None
+    name: str
+    color: str
+    phase_id: int
+    created_at: datetime = Field(sa_type=UTCDateTime)
+    # When its device last changed it. The latest change is the one that shows.
+    changed_at: datetime = Field(sa_type=UTCDateTime)
+    # It keeps its name, because an entry on any device may still need it.
+    archived: bool = False
+
+
 __all__ = [
     "ChangeKind",
     "ChangeSource",
     "JournalAccount",
     "JournalChange",
     "JournalTable",
+    "OwnStrategy",
     "UTCDateTime",
 ]
