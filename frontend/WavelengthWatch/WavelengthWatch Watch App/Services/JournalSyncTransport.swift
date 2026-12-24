@@ -34,7 +34,9 @@ struct JournalSyncServer: JournalSyncTransport {
     case 410: throw JournalSyncError.gone
     case 413: throw JournalSyncError.tooMany
     default:
-      let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+      // No pause at all would ask again at once, for as long as this lasts.
+      let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
+        .map { TimeInterval(min(max($0, 1), 86400)) }
       throw JournalSyncError.unavailable(retryAfter: wait)
     }
   }

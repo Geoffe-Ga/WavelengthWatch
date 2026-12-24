@@ -16,6 +16,7 @@ private actor PretendServer: JournalSyncTransport {
   private var refused: [UUID: String] = [:]
   private var ignoresEverything = false
   private var beforeAnswer: (@Sendable () async -> Void)?
+  private var beforeFailing: (@Sendable () async -> Void)?
 
   var batches: [Int] { requests.map(\.changes.count) }
   /// How many changes came in each request that had any.
@@ -30,6 +31,7 @@ private actor PretendServer: JournalSyncTransport {
   func refuse(_ id: UUID, _ reason: String) { refused[id] = reason }
   func ignoreEverything() { ignoresEverything = true }
   func run(beforeAnswer work: @escaping @Sendable () async -> Void) { beforeAnswer = work }
+  func runBeforeFailing(_ work: @escaping @Sendable () async -> Void) { beforeFailing = work }
   func add(_ change: JournalChange) { log.append(change) }
 
   func erase() {
@@ -50,7 +52,10 @@ private actor PretendServer: JournalSyncTransport {
       throw JournalSyncError.tooMany
     }
     requests.append(request)
-    if !failures.isEmpty { throw failures.removeFirst() }
+    if !failures.isEmpty {
+      await beforeFailing?()
+      throw failures.removeFirst()
+    }
     if journal == nil {
       if request.journal != nil || request.cursor > 0 { throw JournalSyncError.gone }
       journal = UUID()
@@ -420,6 +425,21 @@ struct JournalSyncTests {
     #expect(watch.sync.counts == .init(total: 2, stored: 2))
   }
 
+  @Test("one person's journal is never offered with another's sign-in")
+  func switchedMeanwhile() async throws {
+    let watch = try Watch()
+    try watch.log(3)
+    try await watch.sync.sync()
+    let earlier = await watch.server.requests.count
+    await watch.server.fail(1, with: JournalSyncError.readAgain)
+    let signIn = watch.signIn
+    await watch.server.runBeforeFailing { await signIn.become(Watch.signedIn("user_2")) }
+    try await watch.sync.sync()
+    #expect(await watch.server.requests.count == earlier + 1)
+    try await watch.sync.sync()
+    #expect(watch.sync.status == .differentAccount)
+  }
+
   @Test("sends fewer at once when the server asks for that")
   func tooMany() async throws {
     let watch = try Watch()
@@ -579,7 +599,9 @@ struct JournalSyncTests {
     try watch.log()
     await watch.server.fail(1, with: JournalSyncError.notAllowed)
     await #expect(throws: JournalSyncError.notAllowed) { try await watch.sync.sync() }
-    #expect(watch.sync.status == .notAllowed)
+    try await watch.sync.sync()
+    #expect(watch.sync.status == .notAllowed, "still says so when the app comes forward")
+    #expect(await watch.server.requests.count == 1)
     #expect(try watch.database.count() == 1)
   }
 

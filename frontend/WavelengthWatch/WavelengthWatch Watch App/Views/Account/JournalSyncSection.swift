@@ -7,8 +7,8 @@ struct JournalSyncSection: View {
 
   var body: some View {
     Section {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        if sync.status == .sending { ProgressView().frame(width: 16) }
+      HStack(spacing: 8) {
+        if sync.status == .sending { ProgressView().frame(width: 16, height: 16) }
         Text(Self.summary(sync.status, sync.counts))
           .font(.footnote)
       }

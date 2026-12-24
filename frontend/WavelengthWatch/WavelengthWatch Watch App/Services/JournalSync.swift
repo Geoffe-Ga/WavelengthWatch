@@ -145,7 +145,8 @@ final class JournalSync: ObservableObject {
       return
     }
     if let pause = try store.pause(), pause.until > now(), pause.isServers || !isAsked {
-      wait(until: pause.until, canAsk: !pause.isServers)
+      // What to do about a sign-in that wasn't accepted is worth more to say.
+      if status != .notAllowed { wait(until: pause.until, canAsk: !pause.isServers) }
       return
     }
 
@@ -180,6 +181,11 @@ final class JournalSync: ObservableObject {
     var limit = Self.batchSize
     var hasMore = true
     while hasMore {
+      // Someone else may have signed in since the last request.
+      guard case .signedIn(account) = await signIn.state else {
+        status = .idle
+        return
+      }
       let place = try store.place()
       // The whole journal is read before anything is sent. If another device
       // erased it, this is what tells an old copy from a new one.
