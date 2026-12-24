@@ -48,6 +48,7 @@ repos:
           - sqlmodel
           - fastapi
           - starlette
+          - pyjwt[crypto]
   - repo: https://github.com/PyCQA/isort
     rev: 6.0.1
     hooks:

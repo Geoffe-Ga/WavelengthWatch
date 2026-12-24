@@ -33,17 +33,17 @@ LEEWAY_SECONDS = 5
 LONGEST_TOKEN = 8192
 LAST_MOMENT = 2**40
 
-ACCESS_TOKEN_TYPE = "at+jwt"
+WATCH_TYPE = "at+jwt"
 # The one algorithm each kind of key may be used with.
 _ALGORITHMS = {"RSA": "RS256", "EC": "ES256"}
 
 # A person's ID at Clerk. An organization's starts with "org_".
 _PERSON = re.compile(r"user_[A-Za-z0-9]{1,64}")
 
-PASS_VERSION = "wavelength-pass-v1"
-PASS_AUDIENCE = "wavelength-journal"
-PASS_SECONDS = 60
-PASS_SCOPES = frozenset({"read", "write"})
+GOBLIN_VERSION = "wavelength-pass-v1"
+GOBLIN_AUDIENCE = "wavelength-journal"
+GOBLIN_SECONDS = 60
+GOBLIN_SCOPES = frozenset({"read", "write"})
 
 KEYS_PATH = "/.well-known/jwks.json"
 REFETCH_SECONDS = 30
@@ -193,7 +193,7 @@ class WatchTokens:
         except jwt.PyJWTError as error:
             raise Refused("not a token") from error
         # A browser's session token has another type and must not work here.
-        if str(header.get("typ")).lower() != ACCESS_TOKEN_TYPE:
+        if str(header.get("typ")).lower() != WATCH_TYPE:
             raise Refused("wrong type")
         if header.get("alg") not in _ALGORITHMS.values():
             raise Refused("wrong algorithm")
@@ -235,21 +235,21 @@ class GoblinPasses:
 
     @staticmethod
     def looks_like(token: str) -> bool:
-        return token.startswith(PASS_VERSION + ".")
+        return token.startswith(GOBLIN_VERSION + ".")
 
     def check(self, token: str, now: float) -> Identity:
         claims = self._signed_claims(token)
-        if claims.get("aud") != PASS_AUDIENCE:
+        if claims.get("aud") != GOBLIN_AUDIENCE:
             raise Refused("wrong audience")
         issued, expires = _check_times(claims, now)
-        if not 0 < expires - issued <= PASS_SECONDS:
+        if not 0 < expires - issued <= GOBLIN_SECONDS:
             raise Refused("lasts too long")
         scopes = claims.get("scopes")
         if not isinstance(scopes, list) or not all(
             isinstance(scope, str) for scope in scopes
         ):
             raise Refused("no scopes")
-        granted = PASS_SCOPES.intersection(scopes)
+        granted = GOBLIN_SCOPES.intersection(scopes)
         if "read" not in granted:
             raise Refused("no scopes")
         return Identity(
@@ -262,7 +262,7 @@ class GoblinPasses:
         expected = base64.urlsafe_b64encode(digest).rstrip(b"=")
         if not hmac.compare_digest(expected, signature.encode()):
             raise Refused("bad signature")
-        payload = signed.removeprefix(PASS_VERSION + ".")
+        payload = signed.removeprefix(GOBLIN_VERSION + ".")
         try:
             claims = json.loads(
                 base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
@@ -304,8 +304,8 @@ def _moment(claims: Mapping[str, Any], name: str) -> float:
 
 
 __all__ = [
-    "PASS_AUDIENCE",
-    "PASS_VERSION",
+    "GOBLIN_AUDIENCE",
+    "GOBLIN_VERSION",
     "GoblinPasses",
     "Identity",
     "KeysUnavailable",
