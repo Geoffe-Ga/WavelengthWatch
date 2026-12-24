@@ -39,6 +39,7 @@ from .history import Catalog, CheckIn, EmptyHistory, History, Named, work_out
 from .models import ChangeSource, JournalAccount
 from .schemas import (
     EntriesOut,
+    OneEntryOut,
     SearchMoment,
     SyncIn,
     SyncOut,
@@ -236,6 +237,21 @@ def entries(
         ],
         more=len(rows) > limit,
     )
+
+
+@router.get("/entries/{entry_id}")
+def one_entry(entry_id: UUID, caller: Reader, session: SessionDep) -> OneEntryOut:
+    """Return one entry as it stands."""
+
+    account = _account(caller, session)
+    if account is not None:
+        time_zone = account.time_zone
+        row = current_entry(session, account.id, entry_id)
+        record = entry_records(session, account.id, [entry_id]).get(entry_id)
+        if row is not None and record is not None:
+            entry = entry_out(row, record.added_by)
+            return OneEntryOut(time_zone=time_zone, entry=entry)
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "There is no such entry.")
 
 
 @router.get("/history")

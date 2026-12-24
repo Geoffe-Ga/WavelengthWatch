@@ -199,6 +199,13 @@ class EntriesOut(BaseModel):
     more: bool
 
 
+class OneEntryOut(BaseModel):
+    """One entry, and the zone for one that doesn't say its offset."""
+
+    time_zone: str
+    entry: EntryOut
+
+
 def _fields(row: JournalChange | ChangeRow) -> dict[str, Any]:
     return {name: getattr(row, name) for name in EntryFields.model_fields}
 
