@@ -74,7 +74,17 @@ struct ContentViewDependencies {
     )
     let (journalRepository, journalStorageIsEphemeral, journalStorageFailureReason) = Self.makeJournalRepository()
     let syncSettings = SyncSettings()
-    let journalQueue = Self.makeJournalQueue()
+    let signIn = configuration.signIn.map {
+      DeviceCodeSignIn(
+        configuration: $0,
+        store: KeychainStore(service: "guru.aptitude.WavelengthWatch.sign-in", account: "clerk")
+      )
+    }
+    // With an account, the old upload has nothing to do. Its queue file is left
+    // as it is, for going back a version.
+    let journalQueue = signIn == nil
+      ? Self.makeJournalQueue()
+      : Self.makeJournalQueue(documentsQueue: { try JournalQueue(databasePath: ":memory:") })
     let networkMonitor = NetworkMonitor()
     let journalClient = JournalClient(
       apiClient: apiClient,
@@ -82,6 +92,15 @@ struct ContentViewDependencies {
       syncSettings: syncSettings,
       queue: journalQueue
     )
+    let journalSync = signIn.flatMap {
+      Self.makeJournalSync(
+        signIn: $0, repository: journalRepository,
+        transport: JournalSyncServer(baseURL: configuration.apiBaseURL),
+        userID: journalClient.numericUserIdentifier()
+      )
+    }
+    journalClient.didSave = { [weak journalSync] in journalSync?.syncSoon(isAsked: true) }
+    journalSync?.start(isConnected: networkMonitor.isConnectedPublisher)
     let syncService = JournalSyncService(
       queue: journalQueue,
       apiClient: apiClient,
@@ -135,13 +154,26 @@ struct ContentViewDependencies {
       journalStorageFailureReason: journalStorageFailureReason,
       catalogRepository: catalogRepository,
       navigationViewModel: navigationViewModel,
-      accountViewModel: AccountViewModel(signIn: configuration.signIn.map {
-        DeviceCodeSignIn(
-          configuration: $0,
-          store: KeychainStore(service: "guru.aptitude.WavelengthWatch.sign-in", account: "clerk")
-        )
-      })
+      accountViewModel: AccountViewModel(signIn: signIn, journalSync: journalSync)
     )
+  }
+
+  // MARK: - Sync
+
+  /// Nil when the journal is only in memory or couldn't be prepared for sync.
+  /// The menu already says so in both cases.
+  static func makeJournalSync(
+    signIn: SignIn, repository: JournalRepositoryProtocol, transport: JournalSyncTransport, userID: Int
+  ) -> JournalSync? {
+    guard let database = try? (repository as? JournalRepository)?.openDatabase() else { return nil }
+    do {
+      return try JournalSync(
+        signIn: signIn, store: JournalSyncStore(database: database), transport: transport, userID: userID
+      )
+    } catch {
+      logger.warning("The journal can't be synced: \(error.localizedDescription, privacy: .public)")
+      return nil
+    }
   }
 
   // MARK: - Repository / queue construction

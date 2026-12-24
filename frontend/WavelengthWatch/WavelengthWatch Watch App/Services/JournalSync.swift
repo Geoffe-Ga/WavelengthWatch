@@ -1,60 +1,116 @@
+import Combine
 import Foundation
 
-/// Sends one batch to the server and brings back its answer.
-protocol JournalSyncTransport: Sendable {
-  func exchange(_ request: JournalSyncRequest, token: String) async throws -> JournalSyncResponse
-}
-
 /// Keeps the watch's journal and the signed-in person's journal the same.
-///
-/// Nothing uses it yet.
 @MainActor
 final class JournalSync: ObservableObject {
   enum Status: Equatable {
+    /// Nothing has happened since the app started.
     case idle
-    case sending(stored: Int, total: Int)
-    case upToDate(stored: Int)
-    /// Something waits; the next try is at the earliest then.
+    case sending
+    case upToDate
+    /// Something went wrong. The next try is at the earliest then.
     case waiting(until: Date?)
+    /// The server doesn't accept the sign-in.
+    case notAllowed
     /// The entries here went to another account, so nothing is sent.
     case differentAccount
+    /// The journal was erased somewhere else. Nothing is sent until the person
+    /// says so.
+    case gone
+  }
+
+  /// The entries on this watch.
+  struct Counts: Equatable {
+    var total = 0
+    /// Those the server listed as its own.
+    var stored = 0
   }
 
   static let batchSize = 200
 
   @Published private(set) var status: Status = .idle
+  @Published private(set) var counts = Counts()
+  @Published private(set) var refusals: [JournalSyncStore.Refusal] = []
 
   private let signIn: SignIn
   private let store: JournalSyncStore
   private let transport: JournalSyncTransport
-  private let entryCount: () throws -> Int
   private let userID: Int
   private let now: () -> Date
+  private let timeZone: () -> TimeZone
   private var isRunning = false
+  private var signInWatch: Task<Void, Never>?
+  private var connectionWatch: AnyCancellable?
 
   init(
     signIn: SignIn,
     store: JournalSyncStore,
     transport: JournalSyncTransport,
-    entryCount: @escaping () throws -> Int,
     userID: Int,
-    now: @escaping () -> Date = Date.init
+    now: @escaping () -> Date = Date.init,
+    timeZone: @escaping () -> TimeZone = { .current }
   ) {
     self.signIn = signIn
     self.store = store
     self.transport = transport
-    self.entryCount = entryCount
     self.userID = userID
     self.now = now
+    self.timeZone = timeZone
   }
 
+  deinit {
+    signInWatch?.cancel()
+  }
+
+  // MARK: - When
+
+  /// Syncs now, after signing in, and when the network comes back.
+  func start(isConnected: some Publisher<Bool, Never>) {
+    signInWatch = Task { [weak self, signIn] in
+      var last: SignInState?
+      for await state in await signIn.states() where state != last {
+        self?.signInChanged(to: state, isLaunch: last == nil)
+        last = state
+      }
+    }
+    connectionWatch = isConnected
+      // What it says before it has looked, and the first thing it finds.
+      .dropFirst().removeDuplicates().dropFirst()
+      .filter(\.self)
+      .sink { [weak self] _ in self?.syncSoon(isAsked: true) }
+  }
+
+  private func signInChanged(to state: SignInState, isLaunch: Bool) {
+    if case .signedIn = state {
+      syncSoon(isAsked: !isLaunch)
+    } else {
+      status = .idle
+    }
+  }
+
+  /// - Parameter isAsked: whether there is a reason not to wait out a pause.
+  func syncSoon(isAsked: Bool = false) {
+    // What went wrong is in `status`.
+    Task { try? await sync(isAsked: isAsked) }
+  }
+
+  /// Sends the entries here as a new journal, after the old one was erased.
+  func startNewJournal() {
+    guard (try? store.startOver()) != nil else { return }
+    syncSoon(isAsked: true)
+  }
+
+  // MARK: - Syncing
+
   /// Sends what waits and takes in what is new, until neither side has more.
-  ///
-  /// - Parameter isAsked: whether a person asked, which skips the pause.
   func sync(isAsked: Bool = false) async throws {
     guard !isRunning else { return }
     isRunning = true
-    defer { isRunning = false }
+    defer {
+      isRunning = false
+      try? count()
+    }
 
     guard case let .signedIn(account) = await signIn.state else {
       status = .idle
@@ -65,28 +121,53 @@ final class JournalSync: ObservableObject {
       status = .differentAccount
       return
     }
-    try store.queueUnsentEntries(now: now())
-    if !isAsked, let next = try store.nextTry(), next > now() {
-      status = .waiting(until: next)
+    guard try !store.isGone() else {
+      status = .gone
+      return
+    }
+    if let pause = try store.pause(), pause.until > now(), pause.isServers || !isAsked {
+      status = .waiting(until: pause.until)
       return
     }
 
+    do {
+      try await exchangeAll(as: account)
+    } catch {
+      var wait: TimeInterval?
+      if case let .unavailable(retryAfter) = error as? JournalSyncError { wait = retryAfter }
+      if error as? JournalSyncError == .gone {
+        try store.markGone()
+        status = .gone
+      } else {
+        try store.recordFailedTry(now: now(), retryAfter: wait)
+        status = try error as? JournalSyncError == .notAllowed
+          ? .notAllowed : .waiting(until: store.pause()?.until)
+      }
+      throw error
+    }
+  }
+
+  private func exchangeAll(as account: SignInAccount) async throws {
+    var hasStartedOver = false
     var hasMore = true
     while hasMore {
-      let changes = try store.waitingChanges(limit: Self.batchSize)
-      let cursor = try store.cursor()
-      status = try .sending(stored: store.storedCount(), total: entryCount())
+      let place = try store.place()
+      // The whole journal is read before anything is sent. If another device
+      // erased it, this is what tells an old copy from a new one.
+      if place.hasReadAll { try store.queueUnsentEntries(now: now()) }
+      let changes = try place.hasReadAll ? store.waitingChanges(limit: Self.batchSize) : []
+      status = .sending
+      try count()
 
       let response: JournalSyncResponse
       do {
-        let token = try await signIn.currentToken()
-        response = try await transport.exchange(
-          JournalSyncRequest(cursor: cursor, changes: changes), token: token
-        )
-      } catch {
-        try store.recordFailedTry(of: changes, now: now())
-        status = try .waiting(until: store.nextTry())
-        throw error
+        response = try await exchange(JournalSyncRequest(
+          journal: place.journal, cursor: place.cursor, timeZone: timeZone().identifier, changes: changes
+        ))
+      } catch JournalSyncError.readAgain where !hasStartedOver {
+        try store.startOver()
+        hasStartedOver = true
+        continue
       }
       // The person may have signed out while the answer was on its way.
       guard case .signedIn(account) = await signIn.state else {
@@ -94,19 +175,27 @@ final class JournalSync: ObservableObject {
         return
       }
 
-      try store.apply(response, userID: userID, now: now())
-      // Logged while the answer was on its way.
-      try store.queueUnsentEntries(now: now())
-
-      let answered = Set(response.accepted + response.rejected.map(\.changeID))
-      let isStuck = !changes.contains { answered.contains($0.changeID) } && response.cursor <= cursor
+      try store.apply(response, to: changes, userID: userID, now: now())
+      let hasMoved = !response.accepted.isEmpty || !response.rejected.isEmpty
+        || response.cursor > place.cursor || (!place.hasReadAll && !response.more)
+      // This also finds what was logged while the answer was on its way.
+      if try store.place().hasReadAll { try store.queueUnsentEntries(now: now()) }
       hasMore = try response.more || store.waitingCount() > 0
-      if hasMore, isStuck {
-        try store.recordFailedTry(of: changes, now: now())
-        status = try .waiting(until: store.nextTry())
-        return
-      }
+      if hasMore, !hasMoved { throw JournalSyncError.unavailable(retryAfter: nil) }
     }
-    status = try .upToDate(stored: store.storedCount())
+    try store.recordSuccess()
+    status = .upToDate
+  }
+
+  private func exchange(_ request: JournalSyncRequest) async throws -> JournalSyncResponse {
+    let (signIn, transport) = (signIn, transport)
+    return try await BackgroundTime.hold(for: "Sending journal entries") {
+      try await transport.exchange(request, token: signIn.currentToken())
+    }
+  }
+
+  private func count() throws {
+    counts = try Counts(total: store.entryCount(), stored: store.storedCount())
+    refusals = try store.refusals()
   }
 }

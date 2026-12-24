@@ -22,6 +22,7 @@ struct AccountView: View {
         signInButton("Sign in again")
       case let .signedIn(person):
         name(of: person)
+        if let sync = account.journalSync { JournalSyncSection(sync: sync) }
         Button("Sign out", role: .destructive) { isConfirmingSignOut = true }
       }
     }

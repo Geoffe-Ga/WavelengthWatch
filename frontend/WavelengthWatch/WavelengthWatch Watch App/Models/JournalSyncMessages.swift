@@ -1,6 +1,9 @@
 import Foundation
 
-/// One change to one entry, as `/api/v2/journal/sync` takes and lists it.
+// What the watch and `/api/v2/journal/sync` say to each other. The rules are in
+// `backend/docs/journal-sync.md`.
+
+/// One change to one entry.
 struct JournalChange: Codable, Equatable {
   enum Kind: String, Codable { case put, delete }
 
@@ -13,6 +16,7 @@ struct JournalChange: Codable, Equatable {
   var secondaryCurriculumID: Int?
   var strategyID: Int?
   var initiatedBy: InitiatedBy?
+  /// Where the change came from. Only the server says so.
   var source: String?
 
   enum CodingKeys: String, CodingKey {
@@ -29,25 +33,43 @@ struct JournalChange: Codable, Equatable {
 }
 
 struct JournalSyncRequest: Codable, Equatable {
+  /// The journal this watch has a copy of. Nil until the server names one.
+  let journal: UUID?
   /// How far this watch has read; 0 asks for everything.
   let cursor: Int
+  /// For entries that don't say how far they were from UTC.
+  let timeZone: String
   let changes: [JournalChange]
+
+  enum CodingKeys: String, CodingKey {
+    case journal, cursor, changes
+    case timeZone = "time_zone"
+  }
 }
 
 struct JournalSyncResponse: Codable, Equatable {
   struct Rejection: Codable, Equatable {
-    let changeID: UUID
+    /// The change's place in the request.
+    let index: Int
     let reason: String
-
-    enum CodingKeys: String, CodingKey {
-      case reason
-      case changeID = "change_id"
-    }
   }
 
+  let journal: UUID
   let accepted: [UUID]
   let rejected: [Rejection]
   let changes: [JournalChange]
   let cursor: Int
   let more: Bool
+}
+
+/// Why there was no answer that can be used.
+enum JournalSyncError: Error, Equatable {
+  /// The sign-in isn't accepted, or may not write.
+  case notAllowed
+  /// The journal was put back from a backup and must be read again.
+  case readAgain
+  /// The journal this watch has a copy of was erased.
+  case gone
+  /// Anything that may pass. The server can say how long to wait.
+  case unavailable(retryAfter: TimeInterval?)
 }

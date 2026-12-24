@@ -51,6 +51,8 @@ ALL_SUITES=(
   "JournalRepositoryTests"
   "JournalUpgradeTests"
   "JournalSyncTests"
+  "JournalSyncTransportTests"
+  "HistoryParityTests"
   "DeviceCodeSignInTests"
   "KeychainStoreTests"
   "AccountViewModelTests"

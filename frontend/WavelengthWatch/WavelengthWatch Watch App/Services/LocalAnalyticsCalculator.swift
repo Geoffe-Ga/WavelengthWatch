@@ -63,11 +63,15 @@ protocol LocalAnalyticsCalculatorProtocol {
 final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
   private let curriculumLookup: [Int: CurriculumInfo]
   private let strategyLookup: [Int: StrategyInfo]
+  private let calendar: Calendar
 
   /// Creates a calculator with catalog-based curriculum and strategy lookup.
   ///
-  /// - Parameter catalog: The catalog response model containing all curriculum data.
-  init(catalog: CatalogResponseModel) {
+  /// - Parameters:
+  ///   - catalog: The catalog response model containing all curriculum data.
+  ///   - calendar: Says which day and hour an entry falls in.
+  init(catalog: CatalogResponseModel, calendar: Calendar = .current) {
+    self.calendar = calendar
     var curriculumDict: [Int: CurriculumInfo] = [:]
     var strategyDict: [Int: StrategyInfo] = [:]
 
@@ -141,7 +145,6 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
     let longestStreak = calculateLongestStreak(timestamps: timestamps)
 
     // Average frequency
-    let calendar = Calendar.current
     let daysInPeriod = calendar.dateComponents([.day], from: startDate, to: endDate).day! + 1
     let avgFrequency = Double(totalEntries) / Double(daysInPeriod)
 
@@ -416,8 +419,6 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
       )
     }
 
-    let calendar = Calendar.current
-
     // Calculate hourly distribution with dominant phase/dosage
     var hourCounts: [Int: Int] = [:]
     var hourPhaseCounts: [Int: [Int: Int]] = [:]
@@ -537,8 +538,6 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
   private func calculateCurrentStreak(timestamps: [Date], endDate: Date) -> Int {
     guard !timestamps.isEmpty else { return 0 }
 
-    let calendar = Calendar.current
-
     // Extract unique dates sorted descending
     let dates = Set(timestamps.map { calendar.startOfDay(for: $0) })
       .sorted(by: >)
@@ -573,8 +572,6 @@ final class LocalAnalyticsCalculator: LocalAnalyticsCalculatorProtocol {
   /// Ported from backend `_calculate_longest_streak()` function.
   private func calculateLongestStreak(timestamps: [Date]) -> Int {
     guard !timestamps.isEmpty else { return 0 }
-
-    let calendar = Calendar.current
 
     // Extract unique dates sorted chronologically
     let dates = Set(timestamps.map { calendar.startOfDay(for: $0) })

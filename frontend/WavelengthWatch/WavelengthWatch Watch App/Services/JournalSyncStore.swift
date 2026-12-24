@@ -24,9 +24,19 @@ struct JournalSyncStore {
       CREATE TABLE IF NOT EXISTS sync_state (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         account_id TEXT NOT NULL,
-        cursor INTEGER NOT NULL DEFAULT 0
+        journal_id TEXT,
+        cursor INTEGER NOT NULL DEFAULT 0,
+        has_read_all INTEGER NOT NULL DEFAULT 0,
+        is_gone INTEGER NOT NULL DEFAULT 0,
+        failed_tries INTEGER NOT NULL DEFAULT 0,
+        retry_at REAL,
+        is_servers_pause INTEGER NOT NULL DEFAULT 0
       );
-      CREATE TABLE IF NOT EXISTS stored_entry (entry_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS stored_entry (
+        entry_id TEXT PRIMARY KEY,
+        is_listed INTEGER NOT NULL DEFAULT 0,
+        is_deleted INTEGER NOT NULL DEFAULT 0
+      );
       CREATE INDEX IF NOT EXISTS idx_pending_change_entry ON pending_change(entry_id);
     """)
   }
@@ -43,8 +53,40 @@ struct JournalSyncStore {
     try run("INSERT OR IGNORE INTO sync_state (id, account_id) VALUES (1, ?)", [.text(accountID)])
   }
 
-  func cursor() throws -> Int {
-    try rows("SELECT cursor FROM sync_state") { $0.int(0) ?? 0 }.first ?? 0
+  /// How much of which journal this watch has read.
+  struct Place: Equatable {
+    var journal: UUID?
+    var cursor = 0
+    /// Whether it has been read to the end once.
+    var hasReadAll = false
+  }
+
+  func place() throws -> Place {
+    try rows("SELECT journal_id, cursor, has_read_all FROM sync_state") {
+      Place(journal: $0.uuid(0), cursor: $0.int(1) ?? 0, hasReadAll: $0.int(2) == 1)
+    }.first ?? Place()
+  }
+
+  /// Whether the journal was erased somewhere else.
+  func isGone() throws -> Bool {
+    try rows("SELECT is_gone FROM sync_state") { $0.int(0) == 1 }.first ?? false
+  }
+
+  func markGone() throws {
+    try run("UPDATE sync_state SET is_gone = 1")
+  }
+
+  /// Forgets what the server is known to hold, and nothing else, so that the
+  /// journal is read from the start and what it lacks is sent again. A change
+  /// that the server still has keeps its ID, so it isn't stored twice.
+  func startOver() throws {
+    try inTransaction {
+      try run("""
+        UPDATE sync_state SET journal_id = NULL, cursor = 0, has_read_all = 0, is_gone = 0,
+          failed_tries = 0, retry_at = NULL, is_servers_pause = 0
+      """)
+      try run("DELETE FROM stored_entry WHERE is_deleted = 0")
+    }
   }
 
   // MARK: - What waits
@@ -95,56 +137,74 @@ struct JournalSyncStore {
   }
 
   func waitingCount() throws -> Int {
-    try rows("SELECT COUNT(*) FROM pending_change WHERE rejected_reason IS NULL") { $0.int(0) ?? 0 }.first ?? 0
-  }
-
-  /// Entries on this watch that the server has said it stored.
-  func storedCount() throws -> Int {
     try rows("""
-      SELECT COUNT(*) FROM journal_entry
-      WHERE deleted_at IS NULL AND id IN (SELECT entry_id FROM stored_entry)
+      SELECT COUNT(*) FROM pending_change
+      WHERE rejected_reason IS NULL
+        AND (kind = 'delete' OR entry_id IN (SELECT id FROM journal_entry))
     """) { $0.int(0) ?? 0 }.first ?? 0
   }
 
-  /// The entries the server refused, and why. They stay on the watch.
-  func rejections() throws -> [UUID: String] {
-    let found = try rows("""
-      SELECT entry_id, rejected_reason FROM pending_change WHERE rejected_reason IS NOT NULL
-    """) { ($0.uuid(0), $0.text(1)) }
-    return found.reduce(into: [:]) { result, row in
-      if let id = row.0, let reason = row.1 { result[id] = reason }
-    }
+  func entryCount() throws -> Int {
+    try database.count()
   }
 
-  /// Notes a try that got no answer.
-  func recordFailedTry(of changes: [JournalChange], now: Date) throws {
-    try inTransaction {
-      for change in changes {
-        try run(
-          "UPDATE pending_change SET attempts = attempts + 1, last_attempt_at = ? WHERE change_id = ?",
-          [.real(now.timeIntervalSince1970), .text(change.changeID.uuidString)]
-        )
-      }
-    }
+  /// Entries on this watch that the server has listed. Its list is read from
+  /// its own journal, so this is its count and not only its promise.
+  func storedCount() throws -> Int {
+    try rows("""
+      SELECT COUNT(*) FROM journal_entry
+      WHERE deleted_at IS NULL AND id IN (SELECT entry_id FROM stored_entry WHERE is_listed = 1)
+    """) { $0.int(0) ?? 0 }.first ?? 0
   }
 
-  /// When to try again: now if something waiting hasn't been tried.
-  func nextTry() throws -> Date? {
-    let times = try rows("""
-      SELECT attempts, last_attempt_at FROM pending_change WHERE rejected_reason IS NULL
-    """) { row -> Date in
-      guard let attempts = row.int(0), attempts > 0, let last = row.real(1) else { return .distantPast }
-      let pause = min(Self.firstPause * pow(2, Double(min(attempts, 20) - 1)), Self.longestPause)
-      return Date(timeIntervalSince1970: last + pause)
-    }
-    return times.min()
+  struct Refusal: Equatable, Identifiable {
+    let id: UUID
+    let date: Date?
+    let reason: String
+  }
+
+  /// The entries the server refused, newest first. They stay on the watch.
+  func refusals() throws -> [Refusal] {
+    try rows("""
+      SELECT p.entry_id, e.created_at, p.rejected_reason
+      FROM pending_change p JOIN journal_entry e ON e.id = p.entry_id
+      WHERE p.rejected_reason IS NOT NULL ORDER BY e.created_at DESC
+    """) { row -> Refusal? in
+      guard let id = row.uuid(0), let reason = row.text(2) else { return nil }
+      return Refusal(id: id, date: row.real(1).map(Date.init(timeIntervalSince1970:)), reason: reason)
+    }.compactMap(\.self)
+  }
+
+  // MARK: - Pauses
+
+  /// When to try again after a failed try, and whether the server asked for it.
+  func pause() throws -> (until: Date, isServers: Bool)? {
+    try rows("SELECT retry_at, is_servers_pause FROM sync_state WHERE retry_at IS NOT NULL") {
+      (Date(timeIntervalSince1970: $0.real(0) ?? 0), $0.int(1) == 1)
+    }.first
+  }
+
+  /// Waits as long as the server asked, or twice as long as the last time.
+  func recordFailedTry(now: Date, retryAfter: TimeInterval?) throws {
+    let tries = try rows("SELECT failed_tries FROM sync_state") { $0.int(0) ?? 0 }.first ?? 0
+    let pause = retryAfter ?? min(Self.firstPause * pow(2, Double(min(tries, 20))), Self.longestPause)
+    try run(
+      "UPDATE sync_state SET failed_tries = ?, retry_at = ?, is_servers_pause = ?",
+      [.int(tries + 1), .real(now.addingTimeInterval(pause).timeIntervalSince1970), .int(retryAfter == nil ? 0 : 1)]
+    )
+  }
+
+  func recordSuccess() throws {
+    try run("UPDATE sync_state SET failed_tries = 0, retry_at = NULL, is_servers_pause = 0")
   }
 
   // MARK: - What the server said
 
   /// Takes in an answer, all of it or none of it, so that the cursor never
   /// passes a change this watch hasn't kept.
-  func apply(_ response: JournalSyncResponse, userID: Int, now: Date) throws {
+  ///
+  /// - Parameter sent: the changes it answers, in the order they were sent.
+  func apply(_ response: JournalSyncResponse, to sent: [JournalChange], userID: Int, now: Date) throws {
     try inTransaction {
       for id in response.accepted {
         try run("""
@@ -153,10 +213,10 @@ struct JournalSyncStore {
         """, [.text(id.uuidString)])
         try run("DELETE FROM pending_change WHERE change_id = ?", [.text(id.uuidString)])
       }
-      for rejection in response.rejected {
+      for rejection in response.rejected where sent.indices.contains(rejection.index) {
         try run(
           "UPDATE pending_change SET rejected_reason = ? WHERE change_id = ?",
-          [.text(rejection.reason), .text(rejection.changeID.uuidString)]
+          [.text(rejection.reason), .text(sent[rejection.index].changeID.uuidString)]
         )
       }
       for change in response.changes {
@@ -165,12 +225,17 @@ struct JournalSyncStore {
         case .delete: try applyDelete(change, now: now)
         }
       }
-      try run("UPDATE sync_state SET cursor = max(cursor, ?)", [.int(response.cursor)])
+      try run("""
+        UPDATE sync_state SET journal_id = ?, cursor = max(cursor, ?), has_read_all = max(has_read_all, ?)
+      """, [.text(response.journal.uuidString), .int(response.cursor), .int(response.more ? 0 : 1)])
     }
   }
 
   private func applyPut(_ change: JournalChange, userID: Int) throws {
     let id = Value.text(change.entryID.uuidString)
+    // A delete wins, whatever comes after it.
+    guard try rows("SELECT 1 FROM stored_entry WHERE entry_id = ? AND is_deleted = 1", [id], { _ in () }).isEmpty
+    else { return }
     guard let createdAt = change.createdAt else {
       throw JournalDatabaseError.invalidData("an entry without a date")
     }
@@ -207,10 +272,14 @@ struct JournalSyncStore {
       .int(change.secondaryCurriculumID), .int(change.strategyID),
       .text(change.initiatedBy?.rawValue), .int(change.utcOffsetMinutes),
     ])
-    try run("INSERT OR IGNORE INTO stored_entry (entry_id) VALUES (?)", [id])
+    try run("""
+      INSERT INTO stored_entry (entry_id, is_listed) VALUES (?, 1)
+      ON CONFLICT (entry_id) DO UPDATE SET is_listed = 1
+    """, [id])
   }
 
-  /// Hides the entry and keeps the row.
+  /// Hides the entry and keeps the row. An entry this watch never had is
+  /// remembered too.
   private func applyDelete(_ change: JournalChange, now: Date) throws {
     let id = Value.text(change.entryID.uuidString)
     try run(
@@ -218,6 +287,10 @@ struct JournalSyncStore {
       [.real(now.timeIntervalSince1970), id]
     )
     try run("DELETE FROM pending_change WHERE entry_id = ?", [id])
+    try run("""
+      INSERT INTO stored_entry (entry_id, is_deleted) VALUES (?, 1)
+      ON CONFLICT (entry_id) DO UPDATE SET is_deleted = 1
+    """, [id])
   }
 
   // MARK: - SQLite
