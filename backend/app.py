@@ -13,6 +13,7 @@ from sqlmodel import Session
 from . import database
 from .access import require_public_route
 from .journal.auth import JournalGate
+from .journal.routes import router as signed_in_journal
 from .journal.settings import journal_is_on, load_journal_settings
 from .logging_config import configure_logging
 from .routers import analytics, catalog, curriculum, journal, layer, phase, strategy
@@ -100,6 +101,7 @@ def create_application() -> FastAPI:
     if journal_is_on():
         # Raises, and so stops the server, when a setting is missing.
         application.state.journal_gate = JournalGate(load_journal_settings())
+        application.include_router(signed_in_journal)
 
     @application.get("/health", tags=["health"])
     def healthcheck() -> dict[str, str]:

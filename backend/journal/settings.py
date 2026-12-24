@@ -15,6 +15,8 @@ WATCH_CLIENTS_ENV = "WAVELENGTH_WATCH_CLIENT_IDS"
 # The name of a setting, not a key.
 GOBLIN_SHARED_ENV = "WAVELENGTH_GOBLIN_KEY"
 RATE_ENV = "WAVELENGTH_JOURNAL_REQUESTS_PER_MINUTE"
+CHANGES_ENV = "WAVELENGTH_JOURNAL_CHANGES_PER_SYNC"
+ENTRIES_ENV = "WAVELENGTH_JOURNAL_ENTRIES_PER_ACCOUNT"
 
 SHORTEST_KEY = 32
 
@@ -34,6 +36,8 @@ class JournalSettings:
     # Left out of the repr, so that printing the settings never shows it.
     goblin_key: bytes = field(repr=False)
     requests_per_minute: int = 60
+    changes_per_sync: int = 200
+    entries_per_account: int = 50_000
 
 
 def load_journal_settings() -> JournalSettings:
@@ -59,6 +63,8 @@ def load_journal_settings() -> JournalSettings:
         watch_client_ids=clients,
         goblin_key=key.encode(),
         requests_per_minute=_positive(RATE_ENV, 60),
+        changes_per_sync=_positive(CHANGES_ENV, 200),
+        entries_per_account=_positive(ENTRIES_ENV, 50_000),
     )
 
 

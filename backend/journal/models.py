@@ -95,6 +95,11 @@ class JournalAccount(JournalTable, table=True):
     subject: str
     time_zone: str = "UTC"
     created_at: datetime = Field(sa_type=UTCDateTime)
+    # What devices know this journal by. Restoring a backup must give every
+    # journal a new one and set ``restored_at``, because a device may hold
+    # changes that the backup doesn't (see docs/journal-go-live.md).
+    journal_id: UUID = Field(default_factory=uuid4)
+    restored_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
     # The highest ``seq`` ever given out. Kept here because the feelings of a
     # deleted entry are removed after 30 days, rows and all, and a number must
     # never be used twice.
@@ -108,8 +113,8 @@ class JournalChange(JournalTable, table=True):
     __table_args__ = (
         UniqueConstraint("account_id", "change_id", name="uq_journal_change_id"),
         CheckConstraint(
-            "kind = 'delete' OR (created_at IS NOT NULL AND curriculum_id IS NOT NULL)",
-            name="ck_journal_change_put_is_whole",
+            "kind = 'delete' OR created_at IS NOT NULL",
+            name="ck_journal_change_put_has_a_moment",
         ),
         Index("ix_journal_change_entry", "account_id", "entry_id", "seq"),
     )
@@ -122,6 +127,7 @@ class JournalChange(JournalTable, table=True):
     # When the check-in was made, and how far that place was from UTC then.
     created_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
     utc_offset_minutes: int | None = None
+    # Empty for an old check-in that named no feeling: the watch still has some.
     curriculum_id: int | None = None
     secondary_curriculum_id: int | None = None
     strategy_id: int | None = None

@@ -88,6 +88,10 @@ the owner's yes (see `docs/journal-go-live.md`).
 | `WAVELENGTH_WATCH_CLIENT_IDS` | The OAuth clients whose tokens count, separated by commas |
 | `WAVELENGTH_GOBLIN_KEY` | At least 32 characters, shared with Wavelength Goblin's gateway. A secret |
 | `WAVELENGTH_JOURNAL_REQUESTS_PER_MINUTE` | For each account, 60 if left out |
+| `WAVELENGTH_JOURNAL_CHANGES_PER_SYNC` | In one request, 200 if left out |
+| `WAVELENGTH_JOURNAL_ENTRIES_PER_ACCOUNT` | 50,000 if left out |
+
+What a device and the server say to each other is in `docs/journal-sync.md`.
 
 The server refuses to start with the journal on and any of the first three
 missing. A request proves who is asking in one of two ways:

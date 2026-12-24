@@ -94,6 +94,7 @@ class JournalGate:
         """``clock`` tells the time. ``ticks`` measures waits, and never jumps."""
 
         self.issuer = settings.issuer
+        self.settings = settings
         self.clock = clock
         self.ticks = ticks
         self.limit = RequestLimit(settings.requests_per_minute)

@@ -6,15 +6,16 @@ stored together or not at all.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import case, func
+from sqlalchemy import and_, case, distinct, func, or_
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from ..models import InitiatedBy
 from .models import (
@@ -34,7 +35,7 @@ class Put:
     entry_id: UUID
     source: ChangeSource
     created_at: datetime
-    curriculum_id: int
+    curriculum_id: int | None = None
     utc_offset_minutes: int | None = None
     secondary_curriculum_id: int | None = None
     strategy_id: int | None = None
@@ -83,7 +84,13 @@ def open_account(
 
 
 def _insert_account(session: Session, issuer: str, subject: str, now: datetime) -> None:
-    row = {"id": uuid4(), "issuer": issuer, "subject": subject, "created_at": now}
+    row = {
+        "id": uuid4(),
+        "journal_id": uuid4(),
+        "issuer": issuer,
+        "subject": subject,
+        "created_at": now,
+    }
     identity = ["issuer", "subject"]
     connection = session.connection()
     # The same words in SQL, but SQLAlchemy keeps one builder for each database.
@@ -118,20 +125,17 @@ def lock_account(session: Session, account_id: UUID) -> JournalAccount:
 
 def add_change(
     session: Session, account: JournalAccount, change: Put | Delete, now: datetime
-) -> bool:
-    """Add one change to an account locked by ``lock_account``.
+) -> None:
+    """Add a new change to an account locked by ``lock_account``.
 
-    Returns whether it was new. A change that was stored before is left as it
-    is, however often it is sent.
+    Look for it with ``stored_among`` first. The database refuses a repeat when
+    the session is flushed.
     """
 
-    if change_is_stored(session, account.id, change.change_id):
-        return False
-    seq = account.last_seq + 1
-    account.last_seq = seq
+    account.last_seq += 1
     row = JournalChange(
         account_id=account.id,
-        seq=seq,
+        seq=account.last_seq,
         change_id=change.change_id,
         entry_id=change.entry_id,
         kind=ChangeKind.DELETE,
@@ -147,22 +151,21 @@ def add_change(
         row.strategy_id = change.strategy_id
         row.own_strategy_id = change.own_strategy_id
         row.initiated_by = change.initiated_by
-    session.add(account)
     session.add(row)
-    session.flush()
-    return True
 
 
-def change_is_stored(session: Session, account_id: UUID, change_id: UUID) -> bool:
-    """Say whether this account already holds this change."""
+def stored_among(
+    session: Session, account_id: UUID, change_ids: Iterable[UUID]
+) -> dict[UUID, UUID]:
+    """Return the entry of each of these changes that the account holds."""
 
-    found = session.exec(
-        select(JournalChange.seq).where(
+    rows = session.exec(
+        select(JournalChange.change_id, JournalChange.entry_id).where(
             JournalChange.account_id == account_id,
-            JournalChange.change_id == change_id,
+            col(JournalChange.change_id).in_(list(change_ids)),
         )
-    ).first()
-    return found is not None
+    )
+    return dict(iter(rows))
 
 
 def changes_after(
@@ -185,6 +188,52 @@ def current_entries(session: Session, account_id: UUID) -> Sequence[JournalChang
     even when a correction from a device that hadn't heard arrives afterwards.
     """
 
+    return session.exec(_newest_first(_current(account_id))).all()
+
+
+@dataclass(frozen=True)
+class Page:
+    """Which part of the journal to read. ``before`` is the last entry seen."""
+
+    limit: int
+    start: datetime | None = None
+    end: datetime | None = None
+    before: JournalChange | None = None
+
+
+def entries_page(
+    session: Session, account_id: UUID, page: Page
+) -> Sequence[JournalChange]:
+    """Return part of the journal as it stands, newest check-in first."""
+
+    query = _current(account_id)
+    created_at = col(JournalChange.created_at)
+    if page.start is not None:
+        query = query.where(created_at >= page.start)
+    if page.end is not None:
+        query = query.where(created_at < page.end)
+    if page.before is not None:
+        same_moment = created_at == page.before.created_at
+        query = query.where(
+            or_(
+                created_at < page.before.created_at,
+                and_(same_moment, col(JournalChange.seq) < page.before.seq),
+            )
+        )
+    return session.exec(_newest_first(query).limit(page.limit)).all()
+
+
+def current_entry(
+    session: Session, account_id: UUID, entry_id: UUID
+) -> JournalChange | None:
+    """Return one entry as it stands, or nothing if it was deleted or never was."""
+
+    return session.exec(
+        _current(account_id).where(JournalChange.entry_id == entry_id)
+    ).first()
+
+
+def _current(account_id: UUID) -> SelectOfScalar[JournalChange]:
     deletes = func.sum(case((col(JournalChange.kind) == ChangeKind.DELETE, 1), else_=0))
     latest = (
         select(func.max(JournalChange.seq))
@@ -192,25 +241,74 @@ def current_entries(session: Session, account_id: UUID) -> Sequence[JournalChang
         .group_by(col(JournalChange.entry_id))
         .having(deletes == 0)
     )
-    return session.exec(
-        select(JournalChange)
+    return select(JournalChange).where(
+        JournalChange.account_id == account_id, col(JournalChange.seq).in_(latest)
+    )
+
+
+def _newest_first(
+    query: SelectOfScalar[JournalChange],
+) -> SelectOfScalar[JournalChange]:
+    return query.order_by(
+        col(JournalChange.created_at).desc(), col(JournalChange.seq).desc()
+    )
+
+
+@dataclass(frozen=True)
+class EntryRecord:
+    """Where an entry was first written, and whether it has been deleted."""
+
+    added_by: ChangeSource
+    deleted: bool
+
+
+def entry_records(
+    session: Session, account_id: UUID, entry_ids: Iterable[UUID]
+) -> dict[UUID, EntryRecord]:
+    """Return a record for each of these entries that the account holds."""
+
+    rows = session.exec(
+        select(JournalChange.entry_id, JournalChange.source, JournalChange.kind)
         .where(
             JournalChange.account_id == account_id,
-            col(JournalChange.seq).in_(latest),
+            col(JournalChange.entry_id).in_(list(entry_ids)),
         )
-        .order_by(col(JournalChange.created_at).desc(), col(JournalChange.seq).desc())
-    ).all()
+        .order_by(col(JournalChange.seq))
+    )
+    records: dict[UUID, EntryRecord] = {}
+    for entry_id, source, kind in rows:
+        known = records.get(entry_id, EntryRecord(ChangeSource(source), deleted=False))
+        records[entry_id] = EntryRecord(
+            known.added_by, known.deleted or kind is ChangeKind.DELETE
+        )
+    return records
+
+
+def count_entries(session: Session, account_id: UUID) -> int:
+    """Return how many entries the account has ever held, deleted ones included."""
+
+    return session.exec(
+        select(func.count(distinct(col(JournalChange.entry_id)))).where(
+            JournalChange.account_id == account_id
+        )
+    ).one()
 
 
 __all__ = [
     "Delete",
+    "EntryRecord",
+    "Page",
     "Put",
     "add_change",
-    "change_is_stored",
     "changes_after",
+    "count_entries",
     "create_journal_tables",
     "current_entries",
+    "current_entry",
+    "entries_page",
+    "entry_records",
     "find_account",
     "lock_account",
     "open_account",
+    "stored_among",
 ]

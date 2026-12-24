@@ -74,8 +74,12 @@ def fetch_key_set(issuer: str) -> bytes:
 
     give_up_at = time.monotonic() + FETCH_TIMEOUT_SECONDS
     raw = b""
-    with urllib.request.urlopen(  # nosec B310 - settings accept only https
-        issuer + KEYS_PATH, timeout=FETCH_TIMEOUT_SECONDS
+    # Some firewalls turn away the name that Python gives itself.
+    request = urllib.request.Request(  # nosec B310 - settings accept only https
+        issuer + KEYS_PATH, headers={"User-Agent": "WavelengthWatch"}
+    )
+    with urllib.request.urlopen(  # nosec B310 - as above
+        request, timeout=FETCH_TIMEOUT_SECONDS
     ) as response:
         while piece := response.read1():
             raw += piece
