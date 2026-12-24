@@ -31,5 +31,6 @@ struct ContentView: View {
   .environmentObject(deps.journalQueue)
   .environmentObject(deps.syncService)
   .environmentObject(deps.navigationViewModel)
+  .environmentObject(deps.accountViewModel)
   .environmentObject(NotificationDelegate())
 }

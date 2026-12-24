@@ -57,6 +57,26 @@ struct AppConfigurationTests {
     #expect(config.apiBaseURL.absoluteString == "https://api.not-configured.local")
   }
 
+  @Test func signInNeedsBothAnIssuerAndAClient() {
+    let bundle = MockBundle()
+    #expect(AppConfiguration(bundle: bundle).signIn == nil)
+
+    bundle.infoPlistValues["CLERK_ISSUER"] = "https://clerk.example.com"
+    #expect(AppConfiguration(bundle: bundle).signIn == nil)
+
+    bundle.infoPlistValues["CLERK_CLIENT_ID"] = "client"
+    #expect(AppConfiguration(bundle: bundle).signIn?.issuer.absoluteString == "https://clerk.example.com")
+    #expect(AppConfiguration(bundle: bundle).signIn?.clientID == "client")
+
+    bundle.infoPlistValues["CLERK_ISSUER"] = "http://clerk.example.com"
+    #expect(AppConfiguration(bundle: bundle).signIn == nil)
+  }
+
+  /// Until go-live the app that ships has no client, so nobody sees an account.
+  @Test func theShippedConfigurationHasNoSignIn() {
+    #expect(AppConfiguration(bundle: Bundle.main).signIn == nil)
+  }
+
   private func createTempPlist(withURL url: String) throws -> String {
     let tempDir = NSTemporaryDirectory()
     let tempFile = URL(fileURLWithPath: tempDir).appendingPathComponent(UUID().uuidString + ".plist")

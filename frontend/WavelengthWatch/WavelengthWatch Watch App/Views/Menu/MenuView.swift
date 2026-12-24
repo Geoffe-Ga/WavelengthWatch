@@ -9,7 +9,12 @@ struct MenuView: View {
   @Binding var isPresented: Bool
   @EnvironmentObject private var viewModel: ContentViewModel
   @EnvironmentObject private var flowCoordinator: FlowCoordinator
+  @EnvironmentObject private var account: AccountViewModel
   @State private var showingStartPrompt = false
+
+  private var accountTitle: String {
+    if case .needsSignIn = account.state { "Sign in again" } else { "Account" }
+  }
 
   var body: some View {
     List {
@@ -46,6 +51,12 @@ struct MenuView: View {
         usesLocalStrategyData: viewModel.needsLocalStrategyAnalytics
       )) {
         Label("Analytics", systemImage: "chart.bar")
+      }
+
+      if account.isAvailable {
+        NavigationLink(destination: AccountView()) {
+          Label(accountTitle, systemImage: "person.crop.circle")
+        }
       }
 
       NavigationLink(destination: SyncSettingsView(viewModel: syncSettingsViewModel)) {

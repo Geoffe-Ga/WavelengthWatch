@@ -37,6 +37,7 @@ struct WavelengthWatch_Watch_AppApp: App {
   /// review, and log-confirmation fold in via #406 / #407). No
   /// dependencies, so it is constructed inline rather than through
   /// `ContentViewDependencies`.
+  @StateObject private var accountViewModel: AccountViewModel
   @StateObject private var presentationCoordinator = PresentationCoordinator()
 
   private let journalClient: JournalClientProtocol
@@ -52,6 +53,7 @@ struct WavelengthWatch_Watch_AppApp: App {
     _journalQueue = StateObject(wrappedValue: deps.journalQueue)
     _syncService = StateObject(wrappedValue: deps.syncService)
     _navigationViewModel = StateObject(wrappedValue: deps.navigationViewModel)
+    _accountViewModel = StateObject(wrappedValue: deps.accountViewModel)
     self.journalClient = deps.journalClient
     self.journalRepository = deps.journalRepository
     self.catalogRepository = deps.catalogRepository
@@ -99,6 +101,7 @@ struct WavelengthWatch_Watch_AppApp: App {
       .environmentObject(journalQueue)
       .environmentObject(syncService)
       .environmentObject(navigationViewModel)
+      .environmentObject(accountViewModel)
       .environmentObject(notificationDelegate)
       .environmentObject(presentationCoordinator)
     }

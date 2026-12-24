@@ -8,14 +8,26 @@ protocol BundleProtocol {
 
 extension Bundle: BundleProtocol {}
 
+/// The Clerk client this app signs in with. Public by design: there is no
+/// secret in the app.
+struct SignInConfiguration: Equatable, Sendable {
+  let issuer: URL
+  let clientID: String
+}
+
 struct AppConfiguration {
   private static let logger = Logger(subsystem: "com.wavelengthwatch.watch", category: "AppConfiguration")
   private static let placeholderURL = URL(string: "https://api.not-configured.local")!
 
   let apiBaseURL: URL
 
+  /// Nil unless both `CLERK_ISSUER` and `CLERK_CLIENT_ID` are set, which keeps
+  /// signing in out of the app.
+  let signIn: SignInConfiguration?
+
   init(bundle: BundleProtocol = Bundle.main) {
-    let rawValue = Self.loadAPIBaseURL(from: bundle)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.signIn = Self.loadSignIn(from: bundle)
+    let rawValue = Self.load("API_BASE_URL", from: bundle)
 
     guard
       let urlString = rawValue,
@@ -34,26 +46,33 @@ struct AppConfiguration {
     self.apiBaseURL = url
   }
 
-  private static func loadAPIBaseURL(from bundle: BundleProtocol) -> String? {
+  private static func loadSignIn(from bundle: BundleProtocol) -> SignInConfiguration? {
+    guard let clientID = load("CLERK_CLIENT_ID", from: bundle), !clientID.isEmpty,
+          let issuer = load("CLERK_ISSUER", from: bundle).flatMap({ URL(string: $0) }),
+          issuer.scheme == "https"
+    else { return nil }
+    return SignInConfiguration(issuer: issuer, clientID: clientID)
+  }
+
+  private static func load(_ key: String, from bundle: BundleProtocol) -> String? {
+    loadRaw(key, from: bundle)?.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private static func loadRaw(_ key: String, from bundle: BundleProtocol) -> String? {
     // First try to load from Info.plist (for build-time configuration)
-    if let urlFromInfo = bundle.object(forInfoDictionaryKey: "API_BASE_URL") as? String {
-      return urlFromInfo
+    if let value = bundle.object(forInfoDictionaryKey: key) as? String {
+      return value
     }
 
-    // Try local development configuration first (not committed to git)
-    if let path = bundle.path(forResource: "APIConfiguration-Local", ofType: "plist"),
-       let plist = NSDictionary(contentsOfFile: path),
-       let apiBaseURL = plist["API_BASE_URL"] as? String
-    {
-      return apiBaseURL
-    }
-
-    // Try main configuration file (may be gitignored for local dev)
-    if let path = bundle.path(forResource: "APIConfiguration", ofType: "plist"),
-       let plist = NSDictionary(contentsOfFile: path),
-       let apiBaseURL = plist["API_BASE_URL"] as? String
-    {
-      return apiBaseURL
+    // Then the local development configuration (not committed to git), then the
+    // main one.
+    for name in ["APIConfiguration-Local", "APIConfiguration"] {
+      if let path = bundle.path(forResource: name, ofType: "plist"),
+         let plist = NSDictionary(contentsOfFile: path),
+         let value = plist[key] as? String
+      {
+        return value
+      }
     }
 
     return nil

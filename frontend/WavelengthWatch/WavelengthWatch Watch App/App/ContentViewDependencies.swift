@@ -45,6 +45,7 @@ struct ContentViewDependencies {
   /// Owns the dual-axis navigation selection and its reconciliation with
   /// `viewModel`; `ContentView` holds it as its single navigation state.
   let navigationViewModel: NavigationViewModel
+  let accountViewModel: AccountViewModel
 
   private static let logger = Logger(
     subsystem: "com.wavelengthwatch.watch",
@@ -133,7 +134,13 @@ struct ContentViewDependencies {
       journalStorageIsEphemeral: journalStorageIsEphemeral,
       journalStorageFailureReason: journalStorageFailureReason,
       catalogRepository: catalogRepository,
-      navigationViewModel: navigationViewModel
+      navigationViewModel: navigationViewModel,
+      accountViewModel: AccountViewModel(signIn: configuration.signIn.map {
+        DeviceCodeSignIn(
+          configuration: $0,
+          store: KeychainStore(service: "guru.aptitude.WavelengthWatch.sign-in", account: "clerk")
+        )
+      })
     )
   }
 
