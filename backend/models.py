@@ -99,13 +99,18 @@ class Curriculum(SQLModel, table=True):
 
 
 class Strategy(SQLModel, table=True):
-    """Self-care strategies associated with specific layers and phases."""
+    """Self-care strategies associated with specific layers and phases.
+
+    A ``retired`` strategy has left the default set. Its row stays, because
+    journal entries point at it, but the catalog no longer offers it.
+    """
 
     id: int | None = Field(default=None, primary_key=True)
     strategy: str
     layer_id: int = Field(foreign_key="layer.id", index=True)
     color_layer_id: int = Field(foreign_key="layer.id", index=True)
     phase_id: int = Field(foreign_key="phase.id", index=True)
+    retired: bool = Field(default=False, nullable=False)
 
     layer: Mapped[Layer | None] = Relationship(
         back_populates="strategies",

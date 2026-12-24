@@ -3,6 +3,8 @@
 enum DetailDestination: Hashable {
   case curriculum(layer: CatalogLayerModel, phase: CatalogPhaseModel, colorName: String)
   case strategy(phase: CatalogPhaseModel, colorName: String)
+  /// The form for adding the user's own strategy to a phase.
+  case addStrategy(phaseID: Int)
 
   /// The destination for a layer/phase pair: the strategies layer (id 0)
   /// routes to `.strategy`, every other layer to `.curriculum`. Centralized so

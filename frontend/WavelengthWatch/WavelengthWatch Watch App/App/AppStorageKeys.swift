@@ -15,4 +15,8 @@ enum AppStorageKeys {
   /// tab model adds a +1 offset internally for its infinite-scroll
   /// behavior).
   static let selectedPhaseIndex = "selectedPhaseIndex"
+
+  /// Whether this install has taken over the strategies that left the default
+  /// set. See `CustomStrategyStore.prepareAdoption`.
+  static let retiredStrategyAdoption = "retiredStrategyAdoption"
 }

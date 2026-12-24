@@ -12,6 +12,8 @@ struct DetailDestinationView: View {
       CurriculumDetailView(layer: layer, phase: phase, color: Color(stage: colorName))
     case let .strategy(phase, colorName):
       StrategyListView(phase: phase, color: Color(stage: colorName))
+    case let .addStrategy(phaseID):
+      OwnStrategyFormView(phaseID: phaseID)
     }
   }
 }

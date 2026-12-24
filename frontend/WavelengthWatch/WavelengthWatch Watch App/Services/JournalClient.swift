@@ -165,7 +165,7 @@ final class JournalClient: JournalClientProtocol {
       userID: entry.userID,
       curriculumID: entry.curriculumID,
       secondaryCurriculumID: entry.secondaryCurriculumID,
-      strategyID: entry.strategyID,
+      strategyID: entry.syncableStrategyID,
       initiatedBy: entry.initiatedBy,
       entryType: .emotion
     )

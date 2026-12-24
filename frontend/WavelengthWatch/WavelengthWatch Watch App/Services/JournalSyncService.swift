@@ -169,7 +169,7 @@ final class JournalSyncService: ObservableObject {
             userID: item.localEntry.userID,
             curriculumID: item.localEntry.curriculumID,
             secondaryCurriculumID: item.localEntry.secondaryCurriculumID,
-            strategyID: item.localEntry.strategyID,
+            strategyID: item.localEntry.syncableStrategyID,
             initiatedBy: item.localEntry.initiatedBy,
             entryType: item.localEntry.entryType
           )

@@ -1,157 +1,168 @@
-id,strategy,layer_id,color_layer_id,phase_id
-1,Readjusting posture,0,1,5
-2,Getting Comfy,0,1,5
-3,Drinking Water,0,1,5
-4,Listening to Music,0,2,5
-5,Pranayama (Lion's Breath),0,3,5
-6,Learning,0,5,5
-7,Baby Waterfall Conventions,0,8,5
-8,One Pushup / One Squat,0,1,6
-9,Wash face,0,1,6
-10,Kirtan,0,2,6
-11,Taking a Bath,0,2,6
-12,Getting Some Sunshine,0,2,6
-13,Somatic Meditation,0,3,6
-14,Biking,0,3,6
-15,Jogging,0,3,6
-16,Dancing,0,3,6
-17,Husband Time,0,4,6
-18,Cold Shower,0,1,1
-19,Clairaudient Practice,0,2,1
-20,Divination,0,2,1
-21,Dog Walkin Shamanism,0,2,1
-22,Empathizing with Others,0,4,1
-23,Metta Meditation,0,4,1
-24,Dad Time,0,4,1
-25,Pranayama (Wim Hof),0,5,1
-26,Eating Something Tasty,0,5,1
-27,Pranayama (Alternate Nostril),0,5,1
-28,Yoga,0,6,1
-29,Creative Writing,0,6,1
-30,Making Music,0,6,1
-31,Meditation Micro-Retreats,0,8,1
-32,Confidence Practice,0,3,2
-33,Socializing,0,4,2
-34,Compassion Practice,0,4,2
-35,Samatha Vipassana,0,7,2
-36,Kombucha,0,7,2
-37,Magick,0,8,2
-38,Meditation Retreats,0,9,2
-39,Eating Something Grounding,0,1,3
-40,Spending Time in Crowded Places,0,4,3
-41,I Belong Here Ritual,0,4,3
-42,Clairsentient Practice with Loved Ones,0,4,3
-43,Intense Exercise,0,5,3
-44,Pranayama (4/7/8),0,5,3
-45,Pranayama (Box Breathing),0,5,3
-46,5-4-3-2-1 Technique,0,1,3
-47,Anti-Anxiety Meds,0,7,3
-48,Long Drives,0,2,4
-49,Hot Beverages,0,2,4
-50,Walking,0,3,4
-51,Journaling,0,6,4
-52,Cleaning,0,6,4
-53,Wrapping in a Blanket,0,1,5
-54,Eating a Warm Meal,0,1,5
-55,Taking a Nap,0,1,5
-56,Feeling Your Feet on the Floor,0,1,5
-57,Lighting a Candle,0,2,5
-58,Holding a Warm Mug,0,2,5
-59,Watching the Rain,0,2,5
-60,Sitting in the Dark,0,2,5
-61,Gentle Stretching,0,3,5
-62,Texting a Friend,0,4,5
-63,Asking for Help,0,4,5
-64,Receiving Comfort,0,4,5
-65,Letting Yourself Cry,0,6,5
-66,Self-Compassion Break,0,6,5
-67,Surrendering to the Cycle,0,8,5
-68,Resting in Awareness,0,9,5
-69,Making the Bed,0,1,6
-70,Tidying One Surface,0,1,6
-71,Drinking a Smoothie,0,1,6
-72,Gratitude Ritual,0,2,6
-73,Tending a Plant,0,2,6
-74,Spending Time Outdoors,0,2,6
-75,Gentle Yoga Flow,0,3,6
-76,Going for a Swim,0,3,6
-77,Nature Walk,0,3,6
-78,Calling a Loved One,0,4,6
-79,Sharing a Meal,0,4,6
-80,Planning the Week,0,5,6
-81,Reintroducing Routine,0,5,6
-82,Setting a Small Goal,0,5,6
-83,Gardening,0,6,6
-84,Cooking Something Nourishing,0,6,6
-85,Reflecting on Lessons Learned,0,7,6
-86,Setting an Intention,0,8,6
-87,Morning Sunlight,0,1,1
-88,Energizing Breakfast,0,1,1
-89,Setting an Altar,0,2,1
-90,Dawn Walk,0,2,1
-91,Going for a Run,0,3,1
-92,Strength Training,0,3,1
-93,Power Posing,0,3,1
-94,Reaching Out to a Mentor,0,4,1
-95,Joining a Cause,0,4,1
-96,Learning a New Skill,0,5,1
-97,Brainstorming,0,5,1
-98,Setting Ambitious Goals,0,5,1
-99,Cooking a New Recipe,0,5,1
-100,Painting,0,6,1
-101,Singing,0,6,1
-102,Reading Poetry,0,6,1
-103,Mapping a Project,0,7,1
-104,Flow State Practice,0,8,1
-105,Savoring the Moment,0,1,2
-106,Mindful Eating,0,1,2
-107,Celebratory Ritual,0,2,2
-108,Ecstatic Dance,0,3,2
-109,Public Speaking,0,3,2
-110,Athletic Challenge,0,3,2
-111,Celebrating with Friends,0,4,2
-112,Mentoring Someone,0,4,2
-113,Sharing Joy,0,4,2
-114,Sharing Your Work,0,5,2
-115,Teaching What You Know,0,5,2
-116,Gratitude Journaling,0,6,2
-117,Equanimity Practice,0,7,2
-118,Presence Practice,0,7,2
-119,Non-Grasping Practice,0,8,2
-120,Metta for All Beings,0,9,2
-121,Drinking Herbal Tea,0,1,3
-122,Putting Feet Up,0,1,3
-123,Weighted Blanket,0,1,3
-124,Slow Breathing,0,1,3
-125,Self-Soothing Touch,0,1,3
-126,Calming Music,0,2,3
-127,Aromatherapy,0,2,3
-128,Shaking It Out,0,3,3
-129,Gentle Walk,0,3,3
-130,Confiding in a Friend,0,4,3
-131,Being Held,0,4,3
-132,Naming the Pattern,0,5,3
-133,Researching What You Feel,0,5,3
-134,Worry Journaling,0,6,3
-135,Expressing Feelings,0,6,3
-136,Time in Nature,0,6,3
-137,Observing Thoughts,0,7,3
-138,Labeling Emotions,0,7,3
-139,Grounding Meditation,0,7,3
-140,Letting Go Meditation,0,9,3
-141,Decluttering,0,1,4
-142,Resting,0,1,4
-143,Comfort Food,0,1,4
-144,Comfort Movie,0,2,4
-145,Nostalgic Music,0,2,4
-146,Easy Listening,0,2,4
-147,Slow Stretching,0,3,4
-148,Going Outside,0,3,4
-149,Low-Key Time with Friends,0,4,4
-150,Asking for Support,0,4,4
-151,Lowering the Bar,0,5,4
-152,Breaking Tasks Down,0,5,4
-153,Drawing,0,6,4
-154,Self-Forgiveness,0,6,4
-155,Accepting the Season,0,7,4
-156,Practicing Surrender,0,8,4
+id,strategy,layer_id,color_layer_id,phase_id,retired
+1,Readjusting Posture,0,1,5,0
+2,Getting Comfy,0,1,5,0
+3,Drinking Water,0,1,5,0
+4,Listening to Music,0,2,5,0
+5,Lion's Breath (Big Exhale),0,3,5,0
+6,Learning,0,5,5,0
+7,Baby Waterfall Conventions,0,8,5,1
+8,One Pushup / One Squat,0,1,6,0
+9,Washing Your Face,0,1,6,0
+10,Kirtan,0,2,6,1
+11,Taking a Bath,0,2,6,0
+12,Getting Some Sunshine,0,2,6,0
+13,Body Scan Meditation,0,3,6,0
+14,Biking,0,3,6,0
+15,Jogging,0,3,6,0
+16,Dancing,0,3,6,0
+17,Husband Time,0,4,6,1
+18,Cold Shower,0,1,1,0
+19,Clairaudient Practice,0,2,1,1
+20,Divination,0,2,1,1
+21,Dog Walkin Shamanism,0,2,1,1
+22,Empathizing with Others,0,4,1,0
+23,Wishing Others Well,0,4,1,0
+24,Dad Time,0,4,1,1
+25,Pranayama (Wim Hof),0,5,1,1
+26,Eating Something Tasty,0,5,1,0
+27,Alternate Nostril Breathing,0,5,1,0
+28,Yoga,0,6,1,0
+29,Creative Writing,0,6,1,0
+30,Making Music,0,6,1,0
+31,Short Meditation Break,0,8,1,0
+32,Confidence Practice,0,3,2,0
+33,Socializing,0,4,2,0
+34,Doing Something Kind,0,4,2,0
+35,Samatha Vipassana,0,7,2,1
+36,Kombucha,0,7,2,1
+37,Magick,0,8,2,1
+38,Meditation Retreats,0,9,2,1
+39,Eating Something Hearty,0,1,3,0
+40,Spending Time in Crowded Places,0,4,3,1
+41,I Belong Here Ritual,0,4,3,1
+42,Clairsentient Practice with Loved Ones,0,4,3,1
+43,Intense Exercise,0,5,3,0
+44,4-7-8 Breathing,0,5,3,0
+45,Box Breathing,0,5,3,0
+46,5-4-3-2-1 Senses Check,0,1,3,0
+47,Anti-Anxiety Meds,0,7,3,1
+48,Long Drives,0,2,4,0
+49,Hot Beverages,0,2,4,0
+50,Walking,0,3,4,0
+51,Journaling,0,6,4,0
+52,Cleaning,0,6,4,0
+53,Wrapping in a Blanket,0,1,5,0
+54,Eating a Warm Meal,0,1,5,0
+55,Taking a Nap,0,1,5,0
+56,Feeling Your Feet on the Floor,0,1,5,0
+57,Lighting a Candle,0,2,5,0
+58,Holding a Warm Mug,0,2,5,0
+59,Watching the Rain,0,2,5,0
+60,Sitting in the Dark,0,2,5,0
+61,Gentle Stretching,0,3,5,0
+62,Texting a Friend,0,4,5,0
+63,Asking for Help,0,4,5,0
+64,Receiving Comfort,0,4,5,0
+65,Letting Yourself Cry,0,6,5,0
+66,Self-Compassion Break,0,6,5,0
+67,Remembering This Will Pass,0,8,5,0
+68,Just Being for a Moment,0,9,5,0
+69,Making the Bed,0,1,6,0
+70,Tidying One Surface,0,1,6,0
+71,Drinking a Smoothie,0,1,6,0
+72,Gratitude Ritual,0,2,6,0
+73,Tending a Plant,0,2,6,0
+74,Spending Time Outdoors,0,2,6,0
+75,Gentle Yoga Flow,0,3,6,0
+76,Going for a Swim,0,3,6,0
+77,Nature Walk,0,3,6,0
+78,Calling a Loved One,0,4,6,0
+79,Sharing a Meal,0,4,6,0
+80,Planning the Week,0,5,6,0
+81,Reintroducing Routine,0,5,6,0
+82,Setting a Small Goal,0,5,6,0
+83,Gardening,0,6,6,0
+84,Cooking Something Nourishing,0,6,6,0
+85,Reflecting on Lessons Learned,0,7,6,0
+86,Setting an Intention,0,8,6,0
+87,Morning Sunlight,0,1,1,0
+88,Energizing Breakfast,0,1,1,0
+89,Setting an Altar,0,2,1,1
+90,Dawn Walk,0,2,1,0
+91,Going for a Run,0,3,1,0
+92,Strength Training,0,3,1,0
+93,Standing Tall,0,3,1,0
+94,Reaching Out to a Mentor,0,4,1,0
+95,Joining a Cause,0,4,1,0
+96,Learning a New Skill,0,5,1,0
+97,Brainstorming,0,5,1,0
+98,Setting Ambitious Goals,0,5,1,0
+99,Cooking a New Recipe,0,5,1,0
+100,Painting,0,6,1,0
+101,Singing,0,6,1,0
+102,Reading Poetry,0,6,1,0
+103,Mapping a Project,0,7,1,0
+104,Getting Absorbed in Something,0,8,1,0
+105,Savoring the Moment,0,1,2,0
+106,Mindful Eating,0,1,2,0
+107,Celebrating a Win,0,2,2,0
+108,Dancing It Out,0,3,2,0
+109,Public Speaking,0,3,2,0
+110,Athletic Challenge,0,3,2,0
+111,Celebrating with Friends,0,4,2,0
+112,Mentoring Someone,0,4,2,0
+113,Sharing Joy,0,4,2,0
+114,Sharing Your Work,0,5,2,0
+115,Teaching What You Know,0,5,2,0
+116,Gratitude Journaling,0,6,2,0
+117,Taking a Calm Pause,0,7,2,0
+118,Noticing Where You Are,0,7,2,0
+119,Letting Good Moments Pass,0,8,2,0
+120,Wishing Everyone Well,0,9,2,0
+121,Drinking Herbal Tea,0,1,3,0
+122,Putting Feet Up,0,1,3,0
+123,Weighted Blanket,0,1,3,0
+124,Slow Breathing,0,1,3,0
+125,Hand on Your Heart,0,1,3,0
+126,Calming Music,0,2,3,0
+127,Aromatherapy,0,2,3,0
+128,Shaking It Out,0,3,3,0
+129,Gentle Walk,0,3,3,0
+130,Confiding in a Friend,0,4,3,0
+131,Being Held,0,4,3,0
+132,Noticing What Set You Off,0,5,3,0
+133,Researching What You Feel,0,5,3,0
+134,Worry Journaling,0,6,3,0
+135,Expressing Feelings,0,6,3,0
+136,Time in Nature,0,6,3,0
+137,Observing Thoughts,0,7,3,0
+138,Labeling Emotions,0,7,3,0
+139,Grounding Meditation,0,7,3,0
+140,Letting One Thing Go,0,9,3,0
+141,Decluttering,0,1,4,0
+142,Resting,0,1,4,0
+143,Comfort Food,0,1,4,0
+144,Comfort Movie,0,2,4,0
+145,Nostalgic Music,0,2,4,0
+146,Easy Listening,0,2,4,0
+147,Slow Stretching,0,3,4,0
+148,Going Outside,0,3,4,0
+149,Low-Key Time with Friends,0,4,4,0
+150,Asking for Support,0,4,4,0
+151,Lowering the Bar,0,5,4,0
+152,Breaking Tasks Down,0,5,4,0
+153,Drawing,0,6,4,0
+154,Self-Forgiveness,0,6,4,0
+155,Accepting the Season,0,7,4,0
+156,Letting Go of Control,0,8,4,0
+157,Listening to Birdsong,0,2,1,0
+158,Making a Cozy Corner,0,2,1,0
+159,Writing Down a Dream,0,2,1,0
+160,Playing with a Pet,0,2,1,0
+161,Sleeping on Big Decisions,0,7,2,0
+162,Remembering What Matters,0,8,2,0
+163,Stargazing,0,9,2,0
+164,Reminding Yourself You Belong,0,4,3,0
+165,Sitting Near Someone You Trust,0,4,3,0
+166,Sitting by Water,0,8,5,0
+167,Time with Someone You Love,0,4,6,0

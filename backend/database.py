@@ -6,7 +6,7 @@ import os
 from collections.abc import Iterator
 from typing import Any
 
-from sqlalchemy import event, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -84,9 +84,28 @@ def get_session() -> Iterator[Session]:
 
 
 def create_db_and_tables() -> None:
-    """Create all database tables if they do not exist."""
+    """Create missing tables, and add columns that an older database lacks."""
 
     SQLModel.metadata.create_all(engine)
+    add_strategy_retired_column(engine)
+
+
+def add_strategy_retired_column(engine: Engine) -> None:
+    """Add ``strategy.retired`` to a database created before it existed.
+
+    ``create_all`` never alters an existing table, so a deployed database needs
+    the column added before any query touches the ``Strategy`` model.
+    """
+
+    columns = {column["name"] for column in inspect(engine).get_columns("strategy")}
+    if "retired" in columns:
+        return
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "ALTER TABLE strategy ADD COLUMN retired BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
 
 
 def rewrite_legacy_rest_entries(session: Session) -> None:
@@ -109,6 +128,7 @@ __all__ = [
     "configure_engine",
     "get_session",
     "create_db_and_tables",
+    "add_strategy_retired_column",
     "rewrite_legacy_rest_entries",
     "DATABASE_URL",
 ]

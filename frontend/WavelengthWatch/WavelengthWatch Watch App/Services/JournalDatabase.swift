@@ -51,11 +51,13 @@ final class JournalDatabase {
   /// analytics indexes only, now ensured on every open by `createIndexes()`
   /// (hence no `migrateToV4`). v5 is a data migration that rewrites the removed
   /// `entry_type = 'rest'` value to `'emotion'` (#435). v6 normalizes any
-  /// out-of-range `sync_status` value back to `'pending'` (#472).
-  static let schemaVersion = 6
+  /// out-of-range `sync_status` value back to `'pending'` (#472). v7 adds the
+  /// `custom_strategy` table, which `createTables()` creates on any database
+  /// that lacks it (hence no `migrateToV7`).
+  static let schemaVersion = 7
 
   /// SQLite database pointer.
-  private var db: OpaquePointer?
+  private(set) var db: OpaquePointer?
 
   /// Path to the database file.
   let databasePath: String
@@ -167,6 +169,20 @@ final class JournalDatabase {
       );
     """
 
+    // The user's own strategies. They live beside the journal because entries
+    // point at them through `strategy_id`.
+    let customStrategySQL = """
+      CREATE TABLE IF NOT EXISTS custom_strategy (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL,
+        phase_id INTEGER NOT NULL,
+        created_at REAL NOT NULL,
+        is_archived INTEGER NOT NULL DEFAULT 0
+      );
+    """
+
     var errorMessage: UnsafeMutablePointer<CChar>?
 
     if sqlite3_exec(db, versionSQL, nil, nil, &errorMessage) != SQLITE_OK {
@@ -175,7 +191,9 @@ final class JournalDatabase {
       throw JournalDatabaseError.failedToCreateTable(message)
     }
 
-    if sqlite3_exec(db, journalSQL, nil, nil, &errorMessage) != SQLITE_OK {
+    for sql in [journalSQL, customStrategySQL]
+      where sqlite3_exec(db, sql, nil, nil, &errorMessage) != SQLITE_OK
+    {
       let message = errorMessage.map { String(cString: $0) } ?? "Unknown error"
       sqlite3_free(errorMessage)
       throw JournalDatabaseError.failedToCreateTable(message)

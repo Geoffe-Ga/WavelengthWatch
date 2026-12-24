@@ -87,6 +87,7 @@ class StrategyBase(SQLModel):
     layer_id: int
     color_layer_id: int
     phase_id: int
+    retired: bool = False
 
 
 class StrategyCreate(StrategyBase):
@@ -98,6 +99,7 @@ class StrategyUpdate(SQLModel):
     layer_id: int | None = None
     color_layer_id: int | None = None
     phase_id: int | None = None
+    retired: bool | None = None
 
 
 class StrategyRead(StrategyBase):

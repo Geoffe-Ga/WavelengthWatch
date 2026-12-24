@@ -217,7 +217,9 @@ extension AnalyticsView {
     NavigationLink(
       destination: AnalyticsDetailHubView(
         journalRepository: journalRepository,
-        catalogRepository: catalogRepository
+        catalogRepository: catalogRepository,
+        catalog: catalog,
+        usesLocalStrategyData: usesLocalStrategyData
       )
     ) {
       HStack {

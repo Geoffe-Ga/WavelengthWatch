@@ -14,6 +14,7 @@ from ..schemas_catalog import (
     CatalogLayer,
     CatalogPhase,
     CatalogResponse,
+    CatalogRetiredStrategy,
     CatalogStrategy,
 )
 
@@ -63,6 +64,7 @@ def build_catalog(session: Session) -> CatalogResponse:
     )
 
     ordered_layers: list[CatalogLayer] = []
+    retired_strategies: list[CatalogRetiredStrategy] = []
     for layer in layers:
         layer_id = _require_identifier("Layer", layer.id)
         catalog_phases = [
@@ -125,9 +127,22 @@ def build_catalog(session: Session) -> CatalogResponse:
 
             color = strategy.color_layer.color if strategy.color_layer else layer.color
 
+            strategy_id = _require_identifier("Strategy", strategy.id)
+
+            if strategy.retired:
+                retired_strategies.append(
+                    CatalogRetiredStrategy(
+                        id=strategy_id,
+                        strategy=strategy.strategy,
+                        color=color,
+                        phase_id=phase_id,
+                    )
+                )
+                continue
+
             catalog_layer.phases[index].strategies.append(
                 CatalogStrategy(
-                    id=_require_identifier("Strategy", strategy.id),
+                    id=strategy_id,
                     strategy=strategy.strategy,
                     color=color,
                 )
@@ -135,7 +150,11 @@ def build_catalog(session: Session) -> CatalogResponse:
 
         ordered_layers.append(catalog_layer)
 
-    return CatalogResponse(phase_order=phase_order, layers=ordered_layers)
+    return CatalogResponse(
+        phase_order=phase_order,
+        layers=ordered_layers,
+        retired_strategies=retired_strategies,
+    )
 
 
 __all__ = ["build_catalog", "CatalogDataError"]

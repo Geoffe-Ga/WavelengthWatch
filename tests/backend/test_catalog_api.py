@@ -112,7 +112,11 @@ def test_catalog_returns_empty_payload_when_database_cleared(client) -> None:
 
     response = client.get("/api/v1/catalog")
     assert response.status_code == 200
-    assert response.json() == {"phase_order": [], "layers": []}
+    assert response.json() == {
+        "phase_order": [],
+        "layers": [],
+        "retired_strategies": [],
+    }
 
     with Session(database.engine) as session:
         seed_database(session)

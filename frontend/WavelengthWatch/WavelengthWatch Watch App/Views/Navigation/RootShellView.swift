@@ -130,7 +130,9 @@ struct RootShellView: View {
 
   private var toolbarContent: some ToolbarContent {
     MainNavigationToolbar(
-      isShowingDetailView: isShowingDetailView,
+      // The path covers screens pushed from a detail view, which has already
+      // reset the flag by then.
+      isShowingDetailView: isShowingDetailView || !navigationPath.isEmpty,
       isInFlow: flowCoordinator.currentStep != .idle,
       onBack: { flowCoordinator.cancel() },
       onMenu: { presentationCoordinator.request(.menu) }
