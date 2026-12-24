@@ -20,6 +20,14 @@ _SENSITIVE_FIELDS = {
     "journal_text",
     "payload",
     "device_id",
+    "account_id",
+    "authorization",
+    "change_id",
+    "entry_id",
+    "own_strategy_id",
+    "sub",
+    "subject",
+    "token",
 }
 
 
