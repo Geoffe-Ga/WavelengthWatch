@@ -10,37 +10,42 @@ struct EraseDataView: View {
   @State private var isConfirmingHere = false
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 10) {
-        switch account.erasure {
-        case .idle:
-          Text("Delete every entry in your account? This includes entries you added in other apps.")
-          Text("The entries on this watch stay.")
-          eraseButton("Delete my data")
-        case .working:
-          ProgressView("Deleting")
-        case let .failed(error):
-          Text(Self.message(for: error))
-          eraseButton("Try again")
-        case let .erased(entriesHere):
-          Text("Your account's WavelengthWatch data is deleted, and you're signed out.")
-          if let entriesHere {
+    // The stack is what appears and disappears, once each.
+    ZStack {
+      ScrollView {
+        VStack(spacing: 10) {
+          switch account.erasure {
+          case .idle:
+            Text("Delete every entry in your account? This includes entries you added in other apps.")
+            Text("The entries on this watch stay.")
+            eraseButton("Delete my data")
+          case .working:
+            ProgressView("Deleting")
+          case let .failed(error):
+            Text(Self.message(for: error))
+            eraseButton("Try again")
+          case let .erased(entriesHere):
+            Text("Your account's WavelengthWatch data is deleted, and you're signed out.")
+            if let entriesHere {
+              askAboutThisWatch(entriesHere)
+            } else {
+              Button("Done") { dismiss() }
+            }
+          case let .notErasedHere(entriesHere):
+            Text("Couldn't delete the entries on this watch.")
             askAboutThisWatch(entriesHere)
-          } else {
+          case .erasedHereToo:
+            Text("The entries on this watch are deleted too.")
             Button("Done") { dismiss() }
           }
-        case let .notErasedHere(entriesHere):
-          Text("Couldn't delete the entries on this watch.")
-          askAboutThisWatch(entriesHere)
-        case .erasedHereToo:
-          Text("The entries on this watch are deleted too.")
-          Button("Done") { dismiss() }
         }
+        .font(.footnote)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 4)
       }
-      .font(.footnote)
-      .multilineTextAlignment(.center)
-      .frame(maxWidth: .infinity)
-      .padding(.horizontal, 4)
+      // Each step starts at its top, or what just happened would be out of sight.
+      .id(account.erasure)
     }
     .navigationTitle("Delete data")
     .navigationBarTitleDisplayMode(.inline)

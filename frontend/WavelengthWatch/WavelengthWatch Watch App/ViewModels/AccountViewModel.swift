@@ -11,7 +11,7 @@ final class AccountViewModel: ObservableObject {
     case failed(AccountDataError)
   }
 
-  enum Erasure: Equatable {
+  enum Erasure: Hashable {
     case idle
     case working
     /// The server hasn't said that the data is gone. Nothing changed here.

@@ -143,7 +143,13 @@ final class JournalSync: ObservableObject {
 
   /// Erases every entry on this watch, and every copy of them.
   func eraseEntriesHere() throws {
-    try store.eraseEntries()
+    do {
+      try store.eraseEntries()
+    } catch {
+      // From the file system or SQLite, so never an entry.
+      logger.error("Entries not erased: \(error.localizedDescription, privacy: .public)")
+      throw error
+    }
     try count()
   }
 
