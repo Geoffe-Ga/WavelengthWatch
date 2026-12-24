@@ -72,7 +72,13 @@ python -m uvicorn backend.app:app --reload
 curl http://localhost:8000/health
 ```
 
+## Which routes are public
+
+Until sign-in exists, a request can load the catalog and send a new journal entry, and nothing else: every other route answers 403 (`backend/access.py`). To use them all on your own machine, start the server with `WAVELENGTH_ALL_ROUTES=1`. Never set that on a deployed server.
+
 ## Example Requests
+
+Reading journals, and every write except a new journal entry, needs `WAVELENGTH_ALL_ROUTES=1`.
 
 All JSON resources are served under the `/api/v1` prefix without a trailing slash.
 
