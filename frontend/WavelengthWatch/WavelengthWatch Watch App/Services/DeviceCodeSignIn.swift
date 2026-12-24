@@ -7,7 +7,7 @@ import Foundation
 /// twice. So one renewal runs at a time, it isn't stopped halfway when its
 /// caller goes away, and its result is saved before anything uses it.
 actor DeviceCodeSignIn: SignIn {
-  private struct Tokens: Codable {
+  private struct Tokens: Codable, Equatable {
     var access: String
     var refresh: String
     var expiresAt: Date
@@ -66,8 +66,10 @@ actor DeviceCodeSignIn: SignIn {
   /// tokens are used, because the refresh token it replaced is spent.
   private var isUnsaved = false
   private var code: SignInCode?
+  /// Which `start()` is the latest, so an older one can't clear its code.
+  private var attempt = 0
   private var metadata: Metadata?
-  private var renewal: Task<String, Error>?
+  private var renewal: Task<Tokens, Error>?
   private var listeners: [UUID: AsyncStream<SignInState>.Continuation] = [:]
 
   init(
@@ -118,9 +120,13 @@ actor DeviceCodeSignIn: SignIn {
   // MARK: - Signing in
 
   func start() async throws {
+    attempt += 1
+    let thisAttempt = attempt
     defer {
-      code = nil
-      announce()
+      if attempt == thisAttempt {
+        code = nil
+        announce()
+      }
     }
     let metadata = try await loadMetadata()
     let answer: DeviceCode = try await askForCode(metadata)
@@ -155,10 +161,13 @@ actor DeviceCodeSignIn: SignIn {
     of code: DeviceCode, until deadline: Date, at endpoint: URL
   ) async throws -> TokenAnswer {
     var interval = max(code.interval ?? Self.pollingStep, 1)
+    var wait = interval
     while true {
-      try await pause(interval)
+      try await pause(wait)
       try Task.checkCancellation()
-      guard now() < deadline else { throw SignInError.codeExpired }
+      // Asks once more after the deadline: the watch may have slept through an
+      // approval that came in time.
+      let isLastTry = now() >= deadline
       do {
         return try await post(endpoint, [
           "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
@@ -172,10 +181,12 @@ actor DeviceCodeSignIn: SignIn {
         case "expired_token": throw SignInError.codeExpired
         default: throw SignInError.unavailable
         }
+        wait = interval
       } catch SignInError.unavailable {
         // The network may come back while the code is still good.
-        interval = min(interval * 2, max(interval, Self.longestPause))
+        wait = min(wait * 2, max(interval, Self.longestPause))
       }
+      if isLastTry { throw SignInError.codeExpired }
     }
   }
 
@@ -183,18 +194,30 @@ actor DeviceCodeSignIn: SignIn {
 
   func currentToken() async throws -> String {
     try load()
-    if let renewal { return try await renewal.value }
+    if let renewal { return try await current(renewal.value) }
     guard let tokens = record?.tokens else { throw SignInError.notSignedIn }
     if isUnsaved { try saveRecord() }
     if tokens.expiresAt.timeIntervalSince(now()) > Self.renewalMargin {
       return tokens.access
     }
-    let task = Task { try await renew(using: tokens.refresh) }
+    // A task of its own, so that it goes on when the caller is cancelled, with
+    // time to save its result if the app is put away meanwhile.
+    let task = Task {
+      try await BackgroundTime.hold(for: "Renewing the sign-in") {
+        try await self.renew(using: tokens.refresh)
+      }
+    }
     renewal = task
-    return try await task.value
+    return try await current(task.value)
   }
 
-  private func renew(using refreshToken: String) async throws -> String {
+  /// The person may have signed out while the renewal ran.
+  private func current(_ tokens: Tokens) throws -> String {
+    guard record?.tokens == tokens else { throw SignInError.notSignedIn }
+    return tokens.access
+  }
+
+  private func renew(using refreshToken: String) async throws -> Tokens {
     defer { renewal = nil }
     let answer: TokenAnswer
     do {
@@ -203,29 +226,33 @@ actor DeviceCodeSignIn: SignIn {
         "refresh_token": refreshToken,
       ])
     } catch let refusal as Refusal {
-      guard refusal.error == "invalid_grant", let account = record?.account else {
+      guard refusal.error == "invalid_grant", let account = record?.account,
+            record?.tokens?.refresh == refreshToken
+      else {
         throw SignInError.unavailable
       }
       try? keep(Record(account: account, tokens: nil))
       announce()
       throw SignInError.notSignedIn
     }
-    guard let account = record?.account else { throw SignInError.notSignedIn }
-    try keep(Record(account: account, tokens: Tokens(
+    let tokens = Tokens(
       access: answer.accessToken,
       refresh: answer.refreshToken ?? refreshToken,
       expiresAt: now().addingTimeInterval(answer.expiresIn)
-    )))
-    return answer.accessToken
+    )
+    // After a sign-out these are only returned, for `signOut()` to revoke.
+    if let account = record?.account, record?.tokens?.refresh == refreshToken {
+      try keep(Record(account: account, tokens: tokens))
+    }
+    return tokens
   }
 
   // MARK: - Signing out
 
   func signOut() async {
-    // A renewal under way would otherwise put a new token back.
-    _ = try? await renewal?.value
     try? load()
-    let refreshToken = record?.tokens?.refresh
+    var refreshToken = record?.tokens?.refresh
+    let renewal = renewal
     record = nil
     isUnsaved = false
     isLoaded = true
@@ -233,6 +260,11 @@ actor DeviceCodeSignIn: SignIn {
     do { try store.delete() } catch { try? store.save(Data()) }
     announce()
 
+    // The watch is signed out by now; the rest is telling the service. A
+    // renewal under way will have replaced the token there is to revoke.
+    if let renewed = try? await renewal?.value {
+      refreshToken = renewed.refresh
+    }
     guard let refreshToken, let endpoint = try? await loadMetadata().revocationEndpoint else { return }
     _ = try? await send(endpoint, ["token": refreshToken, "token_type_hint": "refresh_token"])
   }

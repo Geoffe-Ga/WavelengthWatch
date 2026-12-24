@@ -40,10 +40,16 @@ struct SignInView: View {
     Text("On your phone or computer, open")
       .font(.footnote)
       .multilineTextAlignment(.center)
-    Text(Self.shortAddress(code.address))
-      .font(.footnote.bold())
-      .multilineTextAlignment(.center)
-      .minimumScaleFactor(0.6)
+    // Never wrapped: a hyphen added at a line's end would be typed too.
+    VStack(spacing: 0) {
+      ForEach(Self.addressLines(code.address), id: \.self) { line in
+        Text(line)
+          .font(.footnote.bold())
+          .lineLimit(1)
+          .minimumScaleFactor(0.5)
+      }
+    }
+    .accessibilityElement(children: .combine)
     Text("and enter")
       .font(.footnote)
     Text(code.userCode)
@@ -51,18 +57,22 @@ struct SignInView: View {
       .lineLimit(1)
       .minimumScaleFactor(0.5)
       .accessibilityLabel(code.userCode.map(String.init).joined(separator: " "))
+    ProgressView("Waiting for you")
+      .font(.caption2)
     if let link = code.addressWithCode, let picture = QRCode(link.absoluteString) {
       Text("or scan")
         .font(.footnote)
+      // Last, and no taller than what shows under the title, so that
+      // scrolling to the end shows all of it.
       QRCodeView(code: picture)
+        .containerRelativeFrame(.vertical) { height, _ in height * 0.95 }
         .accessibilityLabel("QR code that opens the page with the code filled in")
     }
-    ProgressView("Waiting for you")
-      .font(.caption2)
   }
 
-  static func shortAddress(_ url: URL) -> String {
-    (url.host() ?? "") + url.path()
+  /// The address without `https://`, split where nobody will miss it.
+  static func addressLines(_ url: URL) -> [String] {
+    [url.host() ?? "", url.path()].filter { !$0.isEmpty && $0 != "/" }
   }
 
   static func message(for problem: SignInError) -> String {

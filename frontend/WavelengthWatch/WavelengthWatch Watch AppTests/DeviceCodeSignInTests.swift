@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import WavelengthWatch_Watch_App
 
@@ -66,12 +67,12 @@ struct DeviceCodeSignInTests {
   @Test("stops asking when the code runs out, and a new try gets a new code")
   func codeRunsOut() async throws {
     let world = World()
-    await world.service.answerTokens(Array(repeating: .refusal("authorization_pending"), count: 85))
+    await world.service.answerTokens(Array(repeating: .refusal("authorization_pending"), count: 86))
     let signIn = world.signIn()
 
     await #expect(throws: SignInError.codeExpired) { try await signIn.start() }
     #expect(world.clock.pauses.reduce(0, +) >= 600)
-    #expect(await world.service.forms(to: "/token").count == 85)
+    #expect(await world.service.forms(to: "/token").count == 86)
 
     await world.service.answerTokens([.tokens(1)])
     try await signIn.start()
@@ -87,6 +88,24 @@ struct DeviceCodeSignInTests {
     try await signIn.start()
 
     #expect(world.clock.pauses == [7, 14, 28])
+    #expect(await signIn.state == .signedIn(World.account))
+  }
+
+  @Test("goes back to the normal pace once the service answers")
+  func paceRecovers() async throws {
+    let world = World()
+    await world.service.answerTokens([.offline, .offline, .refusal("authorization_pending"), .tokens(1)])
+    try await world.signIn().start()
+    #expect(world.clock.pauses == [7, 14, 28, 7])
+  }
+
+  @Test("an approval that came while the watch slept still counts")
+  func asksOnceMoreAfterTheDeadline() async throws {
+    let world = World()
+    world.clock.sleepsThrough = 700
+    await world.service.answerTokens([.tokens(1)])
+    let signIn = world.signIn()
+    try await signIn.start()
     #expect(await signIn.state == .signedIn(World.account))
   }
 
@@ -270,11 +289,17 @@ struct DeviceCodeSignInTests {
 
     let caller = Task { try await signIn.currentToken() }
     await world.service.waitUntilHolding()
+    var states = await signIn.states().makeAsyncIterator()
+    #expect(await states.next() == .signedIn(World.account))
     let signingOut = Task { await signIn.signOut() }
+    // Signed out at once, while the renewal is still waiting for its answer.
+    #expect(await states.next() == .signedOut)
+    #expect(world.store.data == nil)
     await world.service.releaseTokens()
     await signingOut.value
-    _ = try? await caller.value
 
+    await #expect(throws: SignInError.notSignedIn) { try await caller.value }
+    #expect(await signIn.state == .signedOut)
     #expect(world.store.data == nil)
     #expect(await world.service.forms(to: "/revoke").map { $0["token"] } == ["refresh-2"])
   }
@@ -291,6 +316,18 @@ struct KeychainStoreTests {
     #expect(try store.load() == Data("one".utf8))
     try store.save(Data("two".utf8))
     #expect(try store.load() == Data("two".utf8))
+
+    // This device only, and not in iCloud.
+    var found: CFTypeRef?
+    let query: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword, kSecAttrService: store.service,
+      kSecAttrSynchronizable: kSecAttrSynchronizableAny, kSecReturnAttributes: true,
+    ]
+    #expect(SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess)
+    let attributes = try #require(found as? [CFString: Any])
+    #expect(attributes[kSecAttrAccessible] as? String == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+    #expect(attributes[kSecAttrSynchronizable] as? Bool != true)
+
     try store.delete()
     #expect(try store.load() == nil)
     #expect(throws: Never.self) { try store.delete() }
@@ -321,7 +358,7 @@ struct AccountViewModelTests {
 
   @Test func theAddressIsShortEnoughToType() throws {
     let url = try #require(URL(string: "https://accounts.example.com/device?user_code=BCDF"))
-    #expect(SignInView.shortAddress(url) == "accounts.example.com/device")
+    #expect(SignInView.addressLines(url) == ["accounts.example.com", "/device"])
   }
 }
 
@@ -366,6 +403,7 @@ private final class FakeClock: @unchecked Sendable {
   private var time = Date(timeIntervalSince1970: 1_768_000_000)
   private var recorded: [TimeInterval] = []
   private var blocks = false
+  private var extraSleep: TimeInterval = 0
 
   var now: Date { lock.withLock { time } }
   var pauses: [TimeInterval] { lock.withLock { recorded } }
@@ -373,6 +411,12 @@ private final class FakeClock: @unchecked Sendable {
   var blocksWhenPausing: Bool {
     get { lock.withLock { blocks } }
     set { lock.withLock { blocks = newValue } }
+  }
+
+  /// Added to each pause, as when the app is suspended during it.
+  var sleepsThrough: TimeInterval {
+    get { lock.withLock { extraSleep } }
+    set { lock.withLock { extraSleep = newValue } }
   }
 
   func advance(_ seconds: TimeInterval) {
@@ -387,7 +431,7 @@ private final class FakeClock: @unchecked Sendable {
     }
     lock.withLock {
       recorded.append(seconds)
-      time += seconds
+      time += seconds + extraSleep
     }
   }
 }
@@ -478,6 +522,8 @@ private actor FakeService: SignInTransport {
           watchers.forEach { $0.resume() }
           watchers = []
         }
+        // As URLSession does when the task that sent the request is cancelled.
+        if Task.isCancelled { throw URLError(.cancelled) }
       }
       return try answerToken()
     default:
