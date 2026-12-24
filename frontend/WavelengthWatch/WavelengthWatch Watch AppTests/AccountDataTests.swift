@@ -321,15 +321,15 @@ struct AccountDataTests {
     #expect(try !setting.files().contains("download"))
   }
 
-  @Test("a download that was left can't touch the one after it", .timeLimit(.minutes(1)))
-  func leftDownload() async throws {
+  @Test("a download that was left can't touch the one after it", .timeLimit(.minutes(1)), arguments: [true, false])
+  func leftDownload(isCancelled: Bool) async throws {
     let setting = try Setting()
     let account = setting.account
     let gate = Gate()
     await setting.server.runBeforeDownloading { await gate.pass() }
     let left = Task { await account.downloadData() }
     await gate.waitForArrival()
-    left.cancel()
+    if isCancelled { left.cancel() }
     account.forgetDownload()
     await setting.server.runBeforeDownloading {}
     await account.downloadData()
