@@ -6,8 +6,6 @@ import Foundation
 /// (per #187: "analytics read from local SQLite DB — works for both modes"):
 /// - **Cloud sync on**: tries backend first, falls back to the local
 ///   calculator on a thrown error.
-/// - **The user has their own strategies**: reads exclusively from the local
-///   calculator too, because the backend doesn't know those strategies.
 /// - **Cloud sync off**: reads exclusively from the local calculator.
 ///   Hitting the backend in local-only mode would return an empty overview
 ///   (nothing has been synced for this user), making the screen appear empty.
@@ -30,7 +28,6 @@ final class AnalyticsViewModel: ObservableObject {
   private let localCalculator: LocalAnalyticsCalculatorProtocol?
   private let journalRepository: JournalRepositoryProtocol?
   private let syncSettings: SyncSettings
-  private let usesLocalDataOnly: Bool
   private let userDefaults: UserDefaults
   private let userDefaultsKey = "com.wavelengthwatch.userIdentifier"
 
@@ -39,14 +36,12 @@ final class AnalyticsViewModel: ObservableObject {
     localCalculator: LocalAnalyticsCalculatorProtocol? = nil,
     journalRepository: JournalRepositoryProtocol? = nil,
     syncSettings: SyncSettings = SyncSettings(),
-    usesLocalDataOnly: Bool = false,
     userDefaults: UserDefaults = .standard
   ) {
     self.analyticsService = analyticsService
     self.localCalculator = localCalculator
     self.journalRepository = journalRepository
     self.syncSettings = syncSettings
-    self.usesLocalDataOnly = usesLocalDataOnly
     self.userDefaults = userDefaults
   }
 
@@ -62,7 +57,7 @@ final class AnalyticsViewModel: ObservableObject {
   func loadAnalytics() async {
     state = .loading
 
-    if syncSettings.cloudSyncEnabled, !usesLocalDataOnly {
+    if syncSettings.cloudSyncEnabled {
       await loadWithBackendFallback()
     } else {
       await loadFromLocalOnly()

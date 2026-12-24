@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import text
-from sqlmodel import Session, select
+from sqlmodel import Session, SQLModel, select
 
 from backend import database
 from backend.models import Strategy
@@ -177,15 +177,14 @@ def legacy_engine(tmp_path: Path):
     engine = database.configure_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
     with engine.begin() as connection:
         connection.execute(text(LEGACY_STRATEGY_TABLE))
-    database.create_db_and_tables()
     yield engine
     engine.dispose()
 
 
 def test_startup_adds_the_retired_column_to_an_older_database(legacy_engine) -> None:
-    database.add_strategy_retired_column(legacy_engine)
+    database.create_db_and_tables()
     # Startup runs it every time, so a second pass must be harmless.
-    database.add_strategy_retired_column(legacy_engine)
+    database.create_db_and_tables()
 
     with Session(legacy_engine) as session:
         seed_database(session)
@@ -195,12 +194,13 @@ def test_startup_adds_the_retired_column_to_an_older_database(legacy_engine) -> 
 
 
 def test_existing_rows_default_to_not_retired(legacy_engine) -> None:
+    SQLModel.metadata.create_all(legacy_engine)
     with legacy_engine.begin() as connection:
         connection.execute(text("INSERT INTO layer VALUES (0,'a','b','c')"))
         connection.execute(text("INSERT INTO phase (id, name) VALUES (1, 'Rising')"))
         connection.execute(text("INSERT INTO strategy VALUES (900, 'Old', 0, 0, 1)"))
 
-    database.add_strategy_retired_column(legacy_engine)
+    database.create_db_and_tables()
 
     with Session(legacy_engine) as session:
         old = session.get(Strategy, 900)

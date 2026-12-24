@@ -51,8 +51,7 @@ struct AnalyticsView: View {
         analyticsService: analyticsService,
         localCalculator: localCalculator,
         journalRepository: journalRepository,
-        syncSettings: syncSettings,
-        usesLocalDataOnly: usesLocalStrategyData
+        syncSettings: syncSettings
       )
     )
   }

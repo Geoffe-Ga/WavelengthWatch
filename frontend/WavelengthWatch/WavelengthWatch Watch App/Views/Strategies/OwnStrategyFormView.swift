@@ -58,9 +58,20 @@ struct OwnStrategyFormView: View {
         Text("Not sure about the color? Any will do.")
       }
 
-      Button("Save", action: save)
-        .foregroundStyle(WLColorTokens.interactiveAccent)
-        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      Section {
+        Button("Save", action: save)
+          .foregroundStyle(WLColorTokens.interactiveAccent)
+          .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      } footer: {
+        // Shown in place: an alert raised from a pushed screen can stay hidden
+        // until the user leaves it (see `PresentationCoordinator`).
+        if let errorMessage {
+          Text(errorMessage)
+            .foregroundStyle(.red)
+        } else if strategy?.isUserCreated == true {
+          Text("Past entries show the new name too.")
+        }
+      }
 
       if strategy != nil {
         Button("Delete", role: .destructive) {
@@ -70,7 +81,6 @@ struct OwnStrategyFormView: View {
     }
     .navigationTitle(strategy == nil ? "Add Strategy" : "Edit Strategy")
     .navigationBarTitleDisplayMode(.inline)
-    .ownStrategyErrorAlert($errorMessage)
     .confirmationDialog(
       "Delete this strategy?",
       isPresented: $isConfirmingDelete,

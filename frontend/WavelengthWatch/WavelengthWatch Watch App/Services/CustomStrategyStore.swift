@@ -54,6 +54,10 @@ final class CustomStrategyStore {
 
   /// Checks and saves a new or edited strategy.
   ///
+  /// Renaming one the user typed in also renames it on past entries. Renaming
+  /// one that used to be built in makes a new strategy instead: its id still
+  /// means the original to the backend, and to the entries that used it.
+  ///
   /// - Parameter builtInNames: Names the phase already offers, so the user
   ///   doesn't end up with two rows that read the same.
   func save(_ draft: CustomStrategyDraft, builtInNames: [String]) throws {
@@ -74,7 +78,9 @@ final class CustomStrategyStore {
     }
     guard !isTaken else { throw CustomStrategyError.alreadyInPhase }
 
-    let existing = strategies.first { $0.id == draft.id }
+    let edited = strategies.first { $0.id == draft.id }
+    let replaced = edited.flatMap { !$0.isUserCreated && $0.name != name ? $0 : nil }
+    let existing = replaced == nil ? edited : nil
     try persist(CustomStrategy(
       id: existing?.id ?? nextID(),
       uuid: existing?.uuid ?? UUID(),
@@ -83,6 +89,9 @@ final class CustomStrategyStore {
       phaseID: draft.phaseID,
       createdAt: existing?.createdAt ?? dateProvider()
     ))
+    if let replaced {
+      try remove(id: replaced.id)
+    }
   }
 
   /// Takes the strategy out of every list. Journal entries that used it keep
@@ -104,7 +113,9 @@ final class CustomStrategyStore {
   /// Someone who already used the app had those strategies, so they keep them
   /// as their own. A new install never saw them and starts with the defaults.
   func prepareAdoption(isExistingInstall: @autoclosure () -> Bool) {
-    guard canAdopt, adoptionState == nil else { return }
+    // Recorded even when storage failed to open: by the next launch a new
+    // install has a saved catalog too, and would pass for an existing one.
+    guard adoptionState == nil else { return }
     adoptionState = isExistingInstall() ? .pending : .done
   }
 

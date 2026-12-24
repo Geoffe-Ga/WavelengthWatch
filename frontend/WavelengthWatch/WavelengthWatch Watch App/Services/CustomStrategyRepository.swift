@@ -42,21 +42,23 @@ extension JournalDatabase {
     """
     var strategies: [CustomStrategy] = []
     try withStatement(sql) { statement in
-      while sqlite3_step(statement) == SQLITE_ROW {
-        // An unreadable row is skipped, so it can't take the others with it.
-        guard let uuid = text(statement, 1).flatMap(UUID.init(uuidString:)),
-              let name = text(statement, 2),
-              let color = text(statement, 3)
-        else { continue }
+      var result = sqlite3_step(statement)
+      while result == SQLITE_ROW {
+        // Every row is kept, even a damaged one: skipping it would free its id
+        // for a new strategy, which past entries would then point at.
         strategies.append(CustomStrategy(
           id: Int(sqlite3_column_int64(statement, 0)),
-          uuid: uuid,
-          name: name,
-          color: color,
+          uuid: UUID(uuidString: text(statement, 1)) ?? UUID(),
+          name: text(statement, 2),
+          color: text(statement, 3),
           phaseID: Int(sqlite3_column_int64(statement, 4)),
           createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5)),
           isArchived: sqlite3_column_int(statement, 6) != 0
         ))
+        result = sqlite3_step(statement)
+      }
+      guard result == SQLITE_DONE else {
+        throw JournalDatabaseError.failedToQuery(String(cString: sqlite3_errmsg(db)))
       }
     }
     return strategies
@@ -99,8 +101,8 @@ extension JournalDatabase {
     }
   }
 
-  private func text(_ statement: OpaquePointer?, _ column: Int32) -> String? {
-    sqlite3_column_text(statement, column).map { String(cString: $0) }
+  private func text(_ statement: OpaquePointer?, _ column: Int32) -> String {
+    sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
   }
 
   private func withStatement(_ sql: String, _ body: (OpaquePointer?) throws -> Void) throws {

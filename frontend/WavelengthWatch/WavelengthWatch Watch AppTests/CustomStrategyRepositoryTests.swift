@@ -90,15 +90,15 @@ struct CustomStrategyRepositoryTests {
     }
   }
 
-  @Test("one unreadable row doesn't hide the others")
-  func skipsUnreadableRow() throws {
+  @Test("a damaged row is still listed, so its id isn't handed out again")
+  func keepsDamagedRow() throws {
     try withDatabasePath { path in
       let database = JournalDatabase(path: path)
       try database.open()
       try database.saveCustomStrategy(strategy(id: -1, name: "Knitting"))
       try database.execRaw("INSERT INTO custom_strategy VALUES (-2, 'not a uuid', 'X', 'Blue', 1, 0, 0)")
 
-      #expect(try database.fetchCustomStrategies().map(\.name) == ["Knitting"])
+      #expect(try Set(database.fetchCustomStrategies().map(\.id)) == [-1, -2])
     }
   }
 }

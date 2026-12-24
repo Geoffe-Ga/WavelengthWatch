@@ -160,6 +160,8 @@ struct OwnStrategiesTests {
 
     let upgraded = try await makeViewModel(catalog: catalog, isExistingInstall: true)
     #expect(upgraded.ownStrategies.map(\.id) == [41])
+    // The backend knows this one, so its figures stay complete.
+    #expect(!upgraded.needsLocalStrategyAnalytics)
     #expect(try offeredNames(in: #require(upgraded.loadedCatalog)) == ["Cold Shower", "I Belong Here Ritual"])
 
     let new = try await makeViewModel(catalog: catalog)
@@ -273,23 +275,19 @@ struct OwnStrategiesTests {
     #expect(selfCare.topStrategies.map(\.strategy) == ["Knitting"])
   }
 
-  @Test("local-only analytics don't ask the backend, even with cloud sync on")
+  @Test("local-only strategy figures don't ask the backend, even with cloud sync on")
   func analytics_skipsBackend() async {
     let settings = SyncSettings(persistence: MockSyncSettingsPersistence())
     settings.cloudSyncEnabled = true
     let service = CountingAnalyticsService()
 
-    await AnalyticsViewModel(
-      analyticsService: service, syncSettings: settings, usesLocalDataOnly: true
-    ).loadAnalytics()
     await SelfCareViewModel(
       analyticsService: service, syncSettings: settings, usesLocalDataOnly: true
     ).loadSelfCare(limit: 5)
     #expect(service.calls == 0)
 
-    await AnalyticsViewModel(analyticsService: service, syncSettings: settings).loadAnalytics()
     await SelfCareViewModel(analyticsService: service, syncSettings: settings).loadSelfCare(limit: 5)
-    #expect(service.calls == 2)
+    #expect(service.calls == 1)
   }
 }
 

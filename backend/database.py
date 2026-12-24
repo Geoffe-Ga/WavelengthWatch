@@ -84,9 +84,10 @@ def get_session() -> Iterator[Session]:
 
 
 def create_db_and_tables() -> None:
-    """Create all database tables if they do not exist."""
+    """Create missing tables, and add columns that an older database lacks."""
 
     SQLModel.metadata.create_all(engine)
+    add_strategy_retired_column(engine)
 
 
 def add_strategy_retired_column(engine: Engine) -> None:

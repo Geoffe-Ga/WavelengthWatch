@@ -220,10 +220,11 @@ final class ContentViewModel: ObservableObject {
     customStrategyStore.active
   }
 
-  /// Whether analytics must be worked out on the watch. The backend doesn't
-  /// know the user's own strategies, so its numbers would leave them out.
+  /// Whether strategy figures must be worked out on the watch. The backend
+  /// never hears of a strategy the user typed in, so its numbers would leave
+  /// those out. It does know the ones that used to be built in.
   var needsLocalStrategyAnalytics: Bool {
-    !customStrategyStore.strategies.isEmpty
+    customStrategyStore.strategies.contains(where: \.isUserCreated)
   }
 
   func isOwnStrategy(id: Int) -> Bool {

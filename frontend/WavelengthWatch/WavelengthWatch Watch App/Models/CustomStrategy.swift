@@ -22,6 +22,12 @@ struct CustomStrategy: Identifiable, Equatable {
   /// Deleted by the user, but kept because a journal entry still needs the name.
   var isArchived: Bool = false
 
+  /// Whether the user typed this one in, rather than keeping one that used to
+  /// be built in.
+  var isUserCreated: Bool {
+    id < 0
+  }
+
   var catalogStrategy: CatalogStrategyModel {
     CatalogStrategyModel(id: id, strategy: name, color: color)
   }
@@ -48,7 +54,7 @@ enum CustomStrategyError: LocalizedError, Equatable {
     case .emptyName: "Give your strategy a name."
     case let .nameTooLong(limit): "Keep the name to \(limit) characters or fewer."
     case .alreadyInPhase: "That strategy is already in this phase."
-    case .storageUnavailable: "Your strategy couldn't be saved. Please try again."
+    case .storageUnavailable: "Your change couldn't be saved. Please try again."
     }
   }
 }

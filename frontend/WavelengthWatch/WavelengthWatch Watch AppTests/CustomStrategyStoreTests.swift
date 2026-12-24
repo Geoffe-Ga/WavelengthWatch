@@ -138,6 +138,27 @@ struct CustomStrategyStoreTests {
     #expect(edited.createdAt == original.createdAt)
   }
 
+  @Test("renaming a formerly built-in strategy leaves its past entries alone")
+  func save_renamesAdoptedAsNew() throws {
+    let repository = InMemoryJournalRepository()
+    let store = try CustomStrategyStore(repository: repository, userDefaults: freshDefaults())
+    store.prepareAdoption(isExistingInstall: true)
+    store.adoptRetired([ritual])
+    try repository.save(LocalJournalEntry(
+      createdAt: Date(), userID: 1, curriculumID: 1, strategyID: 41
+    ))
+
+    // The same name under another phase is still the same strategy.
+    try store.save(draft(ritual.strategy, id: 41, phaseID: 5), builtInNames: [])
+    #expect(store.active.map(\.id) == [41])
+
+    try store.save(draft("Call my sister", id: 41, phaseID: 5), builtInNames: [])
+
+    #expect(store.active.map(\.id) == [-1])
+    #expect(store.active.map(\.name) == ["Call my sister"])
+    #expect(store.strategies.first { $0.id == 41 }?.name == ritual.strategy)
+  }
+
   // MARK: - Deleting
 
   @Test("a deleted strategy that an entry used is kept out of sight")
@@ -197,6 +218,19 @@ struct CustomStrategyStoreTests {
     store.adoptRetired([ritual])
 
     #expect(store.strategies.isEmpty)
+  }
+
+  @Test("a new install whose storage failed at first still counts as new")
+  func adopt_newInstallWithBrokenFirstLaunch() throws {
+    let defaults = try freshDefaults()
+    let firstLaunch = CustomStrategyStore(userDefaults: defaults, storageIsEphemeral: true)
+    firstLaunch.prepareAdoption(isExistingInstall: false)
+
+    let nextLaunch = CustomStrategyStore(userDefaults: defaults)
+    nextLaunch.prepareAdoption(isExistingInstall: true)
+    nextLaunch.adoptRetired([ritual])
+
+    #expect(nextLaunch.strategies.isEmpty)
   }
 
   @Test("adoption happens once, so a deleted strategy stays deleted")

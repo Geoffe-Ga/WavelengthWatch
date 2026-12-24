@@ -29,7 +29,21 @@ struct OwnStrategiesView: View {
     }
     .navigationTitle("My Strategies")
     .navigationBarTitleDisplayMode(.inline)
-    .ownStrategyErrorAlert($errorMessage)
+    .alert(
+      "Not deleted",
+      isPresented: Binding(
+        get: { errorMessage != nil },
+        set: { isPresented in
+          if !isPresented {
+            errorMessage = nil
+          }
+        }
+      )
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(errorMessage ?? "")
+    }
   }
 
   @ViewBuilder
@@ -64,27 +78,6 @@ struct OwnStrategiesView: View {
       }
     } catch {
       errorMessage = error.localizedDescription
-    }
-  }
-}
-
-extension View {
-  /// Shows why one of the user's own strategies couldn't be saved or deleted.
-  func ownStrategyErrorAlert(_ message: Binding<String?>) -> some View {
-    alert(
-      "Not saved",
-      isPresented: Binding(
-        get: { message.wrappedValue != nil },
-        set: { isPresented in
-          if !isPresented {
-            message.wrappedValue = nil
-          }
-        }
-      )
-    ) {
-      Button("OK", role: .cancel) {}
-    } message: {
-      Text(message.wrappedValue ?? "")
     }
   }
 }
