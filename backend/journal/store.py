@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, case, distinct, func, or_
@@ -191,6 +192,39 @@ def current_entries(session: Session, account_id: UUID) -> Sequence[JournalChang
     return session.exec(_newest_first(_current(account_id))).all()
 
 
+class CheckInRow(NamedTuple):
+    """What was logged in one entry as it stands."""
+
+    at: datetime
+    offset_minutes: int | None
+    feeling: int | None
+    second_feeling: int | None
+    strategy: int | None
+    own_strategy: UUID | None
+
+
+def current_check_ins(session: Session, account_id: UUID) -> list[CheckInRow]:
+    """Return what the journal as it stands says, in no special order.
+
+    Reads plain values, because a long journal takes seconds to read as objects.
+    """
+
+    query = _current(account_id).with_only_columns(
+        col(JournalChange.created_at),
+        col(JournalChange.utc_offset_minutes),
+        col(JournalChange.curriculum_id),
+        col(JournalChange.secondary_curriculum_id),
+        col(JournalChange.strategy_id),
+        col(JournalChange.own_strategy_id),
+    )
+    rows = session.connection().execute(query)
+    return [
+        CheckInRow(at, offset, feeling, second, strategy, own)
+        for at, offset, feeling, second, strategy, own in rows
+        if at is not None
+    ]
+
+
 @dataclass(frozen=True)
 class Page:
     """Which part of the journal to read. ``before`` is the last entry seen."""
@@ -300,9 +334,11 @@ __all__ = [
     "Page",
     "Put",
     "add_change",
+    "CheckInRow",
     "changes_after",
     "count_entries",
     "create_journal_tables",
+    "current_check_ins",
     "current_entries",
     "current_entry",
     "entries_page",

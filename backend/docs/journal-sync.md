@@ -40,11 +40,13 @@ A journal is a list of changes that is only ever added to. A change is one of:
 `POST /api/v2/journal/sync`
 
 ```json
-{ "journal": null, "cursor": 0, "changes": [] }
+{ "journal": null, "cursor": 0, "time_zone": "America/Los_Angeles", "changes": [] }
 ```
 
 `journal` and `cursor` are the ones from the last answer, or `null` and 0 the
-first time. Send at most 200 changes, oldest first.
+first time. Send at most 200 changes, oldest first. The watch sends its own
+`time_zone`, for the days and hours of check-ins that don't say how far they were
+from UTC. It may be left out, and a name the server doesn't know is ignored.
 
 ```json
 {
@@ -132,3 +134,25 @@ Newest check-in first, without deleted entries. `limit` runs from 1 to 200.
 page, give `before` the last `entry_id` you have. If that entry has been deleted
 since, the answer is 404: start again from the first page. `added_by` is `watch`
 or `goblin`.
+
+## The history
+
+`GET /api/v2/journal/history?days=365`, from 7 to 730 days, today included.
+
+The numbers are worked out as the watch app's `LocalAnalyticsCalculator` does.
+`tests/fixtures/history-parity.json` holds made-up check-ins with the answers, and
+both the server's tests and the watch's have to match them.
+
+- `empty` is true for a journal with nothing in it, and then only `time_zone`
+  comes with it.
+- `overview.all_time`, `last_check_in` and the two streaks cover the whole
+  journal. Everything else covers `from` to `to`.
+- `medicinal_ratio` is null when no check-in in that stretch named a feeling.
+  `medicinal_ratio_before` is the same for the stretch of equal length before.
+- `days` lists only days with a check-in, oldest first. `phase_id` is the day's
+  most common phase, or null on a tie.
+- `modes` and `phases` always list all of them, in wavelength order.
+- `feelings` counts a check-in's second feeling too. Everything else counts only
+  the first.
+- A strategy that someone added is counted in `self_care.own` and never named.
+- `hours` has 24 counts, starting at midnight.

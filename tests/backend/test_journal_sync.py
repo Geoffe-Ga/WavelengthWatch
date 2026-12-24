@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from random import Random
 from typing import Any
 from uuid import UUID, uuid4
@@ -16,124 +12,35 @@ import pytest
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from journal_api import (
+    GOBLIN,
+    SOMEONE_ELSE,
+    TODAY,
+    WATCH,
+    A,
+    B,
+    C,
+    clear,
+    delete,
+    entries,
+    feelings,
+    moment_ago,
+    put,
+    sync,
+)
 from journal_sign_in import (
-    ISSUER,
     NOW,
     SETTINGS,
-    SHARED_WITH_GOBLIN,
-    SignInService,
     bearer,
     goblin_pass,
     watch_token,
 )
-from local_postgres import local_postgres, needs_postgres
 from sqlmodel import Session, select
 
 from backend import database
 from backend.app import create_application
 from backend.journal.models import ChangeSource, JournalAccount
-from backend.journal.settings import JournalSettings
 from backend.journal.store import Put, add_change, lock_account
-
-TODAY = datetime.fromtimestamp(NOW, UTC)
-WATCH = bearer(watch_token())
-GOBLIN = bearer(goblin_pass())
-SOMEONE_ELSE = bearer(watch_token("user_b"))
-A, B, C = (str(UUID(int=number)) for number in (1, 2, 3))
-
-
-@pytest.fixture(scope="module")
-def postgres_url() -> Iterator[str]:
-    with local_postgres() as server:
-        server.empty()
-        yield server.engine_url
-
-
-@pytest.fixture(
-    scope="module", params=["sqlite", pytest.param("postgres", marks=needs_postgres)]
-)
-def running(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-) -> Iterator[TestClient]:
-    """The whole app with the journal on and its catalog seeded."""
-
-    if request.param == "postgres":
-        url = request.getfixturevalue("postgres_url")
-    else:
-        path: Path = tmp_path_factory.mktemp("sync") / "journal.db"
-        url = f"sqlite:///{path}"
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("DATABASE_URL", url)
-        patch.setenv("WAVELENGTH_JOURNAL", "1")
-        patch.setenv("CLERK_ISSUER", ISSUER)
-        patch.setenv("WAVELENGTH_WATCH_CLIENT_IDS", "watch-client")
-        patch.setenv("WAVELENGTH_GOBLIN_KEY", SHARED_WITH_GOBLIN)
-        engine = database.configure_engine()
-        with TestClient(create_application()) as client:
-            yield client
-        engine.dispose()
-
-
-@pytest.fixture
-def api(running: TestClient) -> TestClient:
-    """The app with nobody's journal in it."""
-
-    _clear(running, replace(SETTINGS, requests_per_minute=10_000))
-    return running
-
-
-def _clear(running: TestClient, journal_settings: JournalSettings) -> None:
-    with Session(database.engine) as session:
-        for table in ("journal_change", "journal_account"):
-            session.connection().exec_driver_sql(f"DELETE FROM {table}")
-        session.commit()
-    running.app.state.journal_gate = SignInService().gate(journal_settings)
-
-
-def _moment(**ago: float) -> str:
-    return (TODAY - timedelta(**ago)).isoformat()
-
-
-def put(entry_id: str = A, feeling: int | None = 4, **more: Any) -> dict[str, Any]:
-    return {
-        "kind": "put",
-        "change_id": str(uuid4()),
-        "entry_id": entry_id,
-        "created_at": _moment(hours=1),
-        "curriculum_id": feeling,
-        **more,
-    }
-
-
-def delete(entry_id: str = A, **more: Any) -> dict[str, Any]:
-    return {
-        "kind": "delete",
-        "change_id": str(uuid4()),
-        "entry_id": entry_id,
-        **more,
-    }
-
-
-def sync(api: TestClient, *changes: Any, who: Any = WATCH, **more: Any) -> Any:
-    body = {"changes": list(changes), **more}
-    # Written out here because httpx can't send some of what a device might.
-    headers = who | {"Content-Type": "application/json"}
-    response = api.post(
-        "/api/v2/journal/sync", content=json.dumps(body), headers=headers
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def entries(api: TestClient, who: Any = WATCH, **query: Any) -> Any:
-    response = api.get("/api/v2/journal/entries", params=query, headers=who)
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def feelings(api: TestClient, who: Any = WATCH, **query: Any) -> list[int | None]:
-    return [entry["curriculum_id"] for entry in entries(api, who, **query)["entries"]]
-
 
 # Sending and receiving
 
@@ -183,7 +90,7 @@ def test_a_device_gets_only_what_it_has_not_seen(api: TestClient) -> None:
 
 
 def test_a_long_journal_comes_in_pages(api: TestClient) -> None:
-    _clear(api, replace(SETTINGS, changes_per_sync=2))
+    clear(api, replace(SETTINGS, changes_per_sync=2))
     sync(api, put(A, 1), put(B, 2))
     sync(api, put(C, 3))
 
@@ -195,7 +102,7 @@ def test_a_long_journal_comes_in_pages(api: TestClient) -> None:
 
 
 def test_too_many_changes_at_once_are_refused_whole(api: TestClient) -> None:
-    _clear(api, replace(SETTINGS, changes_per_sync=1))
+    clear(api, replace(SETTINGS, changes_per_sync=1))
 
     response = api.post(
         "/api/v2/journal/sync", json={"changes": [put(A), put(B)]}, headers=WATCH
@@ -385,7 +292,7 @@ def _wait_until_someone_waits_for_a_lock() -> None:
         ({"secondary_curriculum_id": 99_999}, "unknown_feeling"),
         ({"strategy_id": 99_999}, "unknown_strategy"),
         ({"created_at": "2019-12-31T23:59:59Z"}, "bad_date"),
-        ({"created_at": _moment(days=-1, seconds=-1)}, "bad_date"),
+        ({"created_at": moment_ago(days=-1, seconds=-1)}, "bad_date"),
         ({"utc_offset_minutes": -721}, "bad_offset"),
         ({"utc_offset_minutes": 841}, "bad_offset"),
         ({"curriculum_id": 0}, "malformed"),
@@ -433,7 +340,7 @@ def test_junk_is_turned_down_by_its_place(api: TestClient, junk: Any) -> None:
     "right",
     [
         {"created_at": "2020-01-01T00:00:00Z"},
-        {"created_at": _moment(days=-1)},
+        {"created_at": moment_ago(days=-1)},
         {"utc_offset_minutes": -720},
         {"utc_offset_minutes": 840},
         # Retired, and still in old entries.
@@ -447,7 +354,7 @@ def test_what_is_just_inside_the_limits_is_kept(
 
 
 def test_a_full_journal_takes_corrections_and_deletes_only(api: TestClient) -> None:
-    _clear(api, replace(SETTINGS, entries_per_account=2))
+    clear(api, replace(SETTINGS, entries_per_account=2))
     sync(api, put(A, 1), put(B, 2))
 
     answer = sync(api, put(C, 3), put(A, 4), delete(B))
@@ -555,9 +462,9 @@ def test_after_a_restore_every_device_reads_again(api: TestClient) -> None:
 
 
 def test_the_list_is_newest_first_in_pages(api: TestClient) -> None:
-    same = _moment(days=1)
+    same = moment_ago(days=1)
     ids = [str(UUID(int=number)) for number in range(10, 15)]
-    ago = [_moment(days=3), same, same, _moment(days=2), _moment(hours=1)]
+    ago = [moment_ago(days=3), same, same, moment_ago(days=2), moment_ago(hours=1)]
     changes = [
         put(entry_id, number + 1, created_at=at)
         for number, (entry_id, at) in enumerate(zip(ids, ago, strict=True))
@@ -686,11 +593,14 @@ STEPS = st.lists(
 @settings(max_examples=60, deadline=None, derandomize=True, database=None)
 @given(steps=STEPS, seed=st.integers(0, 2**16))
 def test_two_devices_always_end_the_same(
-    running: TestClient, steps: list[tuple[int, str, int, int]], seed: int
+    journal_server: TestClient, steps: list[tuple[int, str, int, int]], seed: int
 ) -> None:
-    _clear(running, replace(SETTINGS, requests_per_minute=10_000, changes_per_sync=70))
+    clear(
+        journal_server,
+        replace(SETTINGS, requests_per_minute=10_000, changes_per_sync=70),
+    )
     order = Random(seed)
-    devices = [Device(running, WATCH), Device(running, WATCH)]
+    devices = [Device(journal_server, WATCH), Device(journal_server, WATCH)]
     for which, step, entry, feeling in steps:
         device, entry_id = devices[which], str(UUID(int=entry))
         if step == "write":
@@ -705,6 +615,6 @@ def test_two_devices_always_end_the_same(
 
     listed = {
         entry["entry_id"]: entry["curriculum_id"]
-        for entry in entries(running)["entries"]
+        for entry in entries(journal_server)["entries"]
     }
     assert devices[0].journal == devices[1].journal == listed

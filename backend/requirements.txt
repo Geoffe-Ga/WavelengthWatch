@@ -6,6 +6,8 @@ sqlalchemy>=2.0.4
 psycopg[binary]>=3.2.0
 python-dotenv>=1.0.1
 pyjwt[crypto]>=2.15.1
+# Time zones, for a server whose system has none.
+tzdata>=2025.2
 
 # Security floors for packages that other dependencies pull in. Each line
 # keeps a build off versions with known advisories.
