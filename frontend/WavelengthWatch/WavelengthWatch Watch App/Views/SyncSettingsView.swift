@@ -18,7 +18,7 @@ struct SyncSettingsView: View {
   @Environment(\.dismiss) private var dismiss
 
   static let whoseEntries =
-    "Entries are sent with a random number made by this app, not your name or Apple ID. They're used to show you your own history."
+    "Entries are sent with a random number made by this app, not your name or Apple ID."
 
   /// Accent for the active mode: blue when cloud sync is on, green when
   /// the journal stays local-only.
