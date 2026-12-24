@@ -36,6 +36,8 @@ fastlane/test_output/
 # db
 backend/database.db
 app.db
+*.dump
+*.dump.partial.*
 .test-cache/
 
 # Claude Code - ignore local settings, track skills/agents/shared
