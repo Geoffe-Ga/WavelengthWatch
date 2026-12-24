@@ -57,6 +57,14 @@ private final class Setting {
     )
   }
 
+  /// A failed erase starts a sync of its own, which another would not wait for.
+  func syncAfterOthers() async throws {
+    while watch.sync.isRunning {
+      await Task.yield()
+    }
+    try await watch.sync.sync(isAsked: true)
+  }
+
   func files() throws -> Set<String> {
     try Set(FileManager.default.contentsOfDirectory(atPath: folder.path))
   }
@@ -177,16 +185,42 @@ struct AccountDataTests {
     try setting.watch.log(3)
     await setting.server.loseAnswer()
     await setting.account.eraseData()
-    try await setting.watch.sync.sync(isAsked: true)
+    try await setting.syncAfterOthers()
     #expect(setting.watch.sync.status == .maybeGone)
-    #expect(await setting.watch.server.requests.isEmpty)
 
-    // A clear no puts it back.
+    // A later no says nothing about the first try.
     await setting.server.recover()
+    await setting.server.fail(with: AccountDataError.tooMany)
+    await setting.account.eraseData()
+    try await setting.syncAfterOthers()
+    #expect(setting.watch.sync.status == .maybeGone)
+
+    // Nobody else is told that they asked.
+    await setting.watch.signIn.become(Watch.signedIn("user_2"))
+    try await setting.syncAfterOthers()
+    #expect(setting.watch.sync.status == .differentAccount)
+    #expect(await setting.watch.server.requests.isEmpty)
+  }
+
+  @Test("a clear no before the first sync leaves everything as it was")
+  func refusedBeforeFirstSync() async throws {
+    let setting = try Setting()
+    try setting.watch.log(3)
     await setting.server.fail(with: AccountDataError.notAllowed)
     await setting.account.eraseData()
-    try await setting.watch.sync.sync(isAsked: true)
+    await setting.watch.signIn.become(Watch.signedIn("user_2"))
+    try await setting.syncAfterOthers()
     #expect(setting.watch.sync.counts == .init(total: 3, stored: 3))
+  }
+
+  @Test("nothing syncs between the erase and the sign-out")
+  func signedOutFirst() async throws {
+    let setting = try Setting()
+    let (watch, account) = (setting.watch, setting.account)
+    await watch.signIn.runBeforeSigningOut { try? await watch.sync.sync(isAsked: true) }
+    await account.eraseData()
+    #expect(account.erasure == .erased(entriesHere: nil))
+    #expect(await watch.server.requests.isEmpty)
   }
 
   @Test("when the server doesn't say it is gone, the person stays signed in and nothing changes")
@@ -235,7 +269,8 @@ struct AccountDataTests {
     let syncing = Task { try await watch.sync.sync() }
     await gate.waitForArrival()
     let erasing = Task { await account.eraseData() }
-    while !watch.sync.isStopped {
+    // Or the erase didn't wait for it.
+    while !watch.sync.isStopping, account.erasure == .working || account.erasure == .idle {
       await Task.yield()
     }
     #expect(await setting.server.erasures == 0, "waits for the request on its way")
@@ -349,7 +384,7 @@ struct AccountDataTests {
     await setting.watch.signIn.waitForListener()
     await setting.account.downloadData()
     await setting.watch.signIn.become(.needsSignIn(SignInAccount(id: "user_1", email: nil)))
-    while setting.account.download != .idle {
+    while setting.account.download != .failed(.notAllowed) {
       await Task.yield()
     }
     #expect(try !setting.files().contains("download"))

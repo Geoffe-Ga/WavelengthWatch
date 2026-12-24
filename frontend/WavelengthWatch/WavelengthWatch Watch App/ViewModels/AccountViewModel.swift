@@ -64,7 +64,10 @@ final class AccountViewModel: ObservableObject {
         self?.state = state
         // The file goes when the sign-in does, however that ended.
         if case .signedIn = state { continue }
-        if case .ready = self?.download { self?.forgetDownload() }
+        if case .ready = self?.download {
+          self?.forgetDownload()
+          self?.download = .failed(.notAllowed)
+        }
       }
     }
   }
@@ -158,7 +161,6 @@ final class AccountViewModel: ObservableObject {
       } else {
         try await eraseAccount(of: person)
       }
-      await signOut()
       erasure = .erased(entriesHere: entriesHere)
     } catch {
       erasure = .failed(Self.dataError(error))
@@ -169,17 +171,20 @@ final class AccountViewModel: ObservableObject {
   private func eraseAccount(of person: SignInAccount) async throws -> Int? {
     guard let server else { throw AccountDataError.unavailable }
     let token = try await token(for: person)
-    try journalSync?.journalMayBeErased(from: person.id)
+    let undo = try journalSync?.journalMayBeErased(from: person.id)
     do {
       try await BackgroundTime.hold(for: "Deleting your data") {
         try await server.erase(token: token)
       }
     } catch let error as AccountDataError where error != .unavailable {
-      try journalSync?.journalWasNotErased()
+      try undo?()
       throw error
     }
     // It is gone, whatever happens here: the next sync would find that out too.
-    return (try? journalSync?.journalWasErased(from: person.id)) ?? nil
+    let entriesHere = (try? journalSync?.journalWasErased(from: person.id)) ?? nil
+    // Before syncing goes on, or it could start the journal again.
+    await signOut()
+    return entriesHere
   }
 
   /// Erases this watch's copy, after `eraseData()` and only when the person

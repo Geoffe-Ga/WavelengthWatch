@@ -46,7 +46,7 @@ final class JournalSync: ObservableObject {
   private let timeZone: () -> TimeZone
   private let sleep: @Sendable (TimeInterval) async throws -> Void
   private let logger = Logger(subsystem: "com.wavelengthwatch.watch", category: "JournalSync")
-  private var isRunning = false
+  private(set) var isRunning = false
   /// Nothing may start while this is set, and what runs stops at the next step.
   private(set) var isStopped = false
   private var stopped: CheckedContinuation<Void, Never>?
@@ -119,6 +119,9 @@ final class JournalSync: ObservableObject {
 
   // MARK: - Erasing
 
+  /// Whether `whileStopped` still waits for a sync to end.
+  var isStopping: Bool { stopped != nil }
+
   /// Does something once no request is on its way, and keeps new ones from
   /// starting meanwhile. A sync beside an erase could start the journal again.
   func whileStopped<T>(_ work: () async throws -> T) async rethrows -> T {
@@ -131,14 +134,20 @@ final class JournalSync: ObservableObject {
   /// To call before asking the server to erase the journal, in case no answer
   /// comes. If the server gave this watch no journal ID yet, it can't tell the
   /// watch later that the journal is gone, and would start a new one.
-  func journalMayBeErased(from accountID: String) throws {
-    guard try [nil, accountID].contains(store.accountID()), try store.place().journal == nil else { return }
+  ///
+  /// - Returns: what to do if the server says no. It undoes only this, because
+  ///   an earlier erase without an answer may still have worked.
+  func journalMayBeErased(from accountID: String) throws -> () throws -> Void {
+    let owner = try store.accountID()
+    guard [nil, accountID].contains(owner), try store.place().journal == nil,
+          try store.presence() == .there else { return {} }
+    // Claimed too, so that nobody else is told they asked for it.
+    try store.claim(for: accountID)
     try store.setPresence(.unknown)
-  }
-
-  /// The server said no, so the journal is as it was.
-  func journalWasNotErased() throws {
-    if try store.presence() == .unknown { try store.setPresence(.there) }
+    return { [store] in
+      try store.setPresence(.there)
+      if owner == nil { try store.unclaim() }
+    }
   }
 
   /// Nothing is sent to the account again until the person says so. Without

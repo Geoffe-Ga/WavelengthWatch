@@ -95,6 +95,7 @@ actor PretendServer: JournalSyncTransport {
 actor PretendSignIn: SignIn {
   var state: SignInState
   private var listener: AsyncStream<SignInState>.Continuation?
+  private var beforeSigningOut: (@Sendable () async -> Void)?
 
   init(_ state: SignInState) { self.state = state }
   func become(_ state: SignInState) {
@@ -115,7 +116,12 @@ actor PretendSignIn: SignIn {
 
   func start() async throws {}
   func currentToken() async throws -> String { "token" }
-  func signOut() async { become(.signedOut) }
+  func signOut() async {
+    await beforeSigningOut?()
+    become(.signedOut)
+  }
+
+  func runBeforeSigningOut(_ work: @escaping @Sendable () async -> Void) { beforeSigningOut = work }
 }
 
 @MainActor

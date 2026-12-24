@@ -69,6 +69,10 @@ struct JournalSyncStore {
     try run("UPDATE sync_state SET account_id = ? WHERE account_id IS NULL", [.text(accountID)])
   }
 
+  func unclaim() throws {
+    try run("UPDATE sync_state SET account_id = NULL")
+  }
+
   /// How much of which journal this watch has read.
   struct Place: Equatable {
     var journal: UUID?
