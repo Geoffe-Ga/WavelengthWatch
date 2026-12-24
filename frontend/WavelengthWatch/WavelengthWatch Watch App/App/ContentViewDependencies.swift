@@ -154,7 +154,12 @@ struct ContentViewDependencies {
       journalStorageFailureReason: journalStorageFailureReason,
       catalogRepository: catalogRepository,
       navigationViewModel: navigationViewModel,
-      accountViewModel: AccountViewModel(signIn: signIn, journalSync: journalSync)
+      accountViewModel: AccountViewModel(
+        signIn: signIn,
+        journalSync: journalSync,
+        server: AccountDataServer(baseURL: configuration.apiBaseURL),
+        deletionPage: configuration.signIn?.deletionPage
+      )
     )
   }
 

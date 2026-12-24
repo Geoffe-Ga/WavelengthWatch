@@ -65,6 +65,12 @@ struct AppConfigurationTests {
     #expect(AppConfiguration(bundle: bundle).signIn == nil)
 
     bundle.infoPlistValues["CLERK_CLIENT_ID"] = "client"
+    #expect(AppConfiguration(bundle: bundle).signIn == nil, "no account without a way to delete it")
+
+    bundle.infoPlistValues["ACCOUNT_DELETION_URL"] = "http://accounts.example.com/delete"
+    #expect(AppConfiguration(bundle: bundle).signIn == nil)
+
+    bundle.infoPlistValues["ACCOUNT_DELETION_URL"] = "https://accounts.example.com/delete"
     #expect(AppConfiguration(bundle: bundle).signIn?.issuer.absoluteString == "https://clerk.example.com")
     #expect(AppConfiguration(bundle: bundle).signIn?.clientID == "client")
 
