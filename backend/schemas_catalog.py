@@ -15,6 +15,16 @@ class CatalogStrategy(SQLModel):
     color: str
 
 
+class CatalogRetiredStrategy(CatalogStrategy):
+    """A strategy that left the default set.
+
+    Clients never offer it, but still need its name, color and phase to show
+    journal entries that used it.
+    """
+
+    phase_id: int
+
+
 class CatalogCurriculumEntry(SQLModel):
     """Serializable curriculum entry containing dosage metadata."""
 
@@ -48,6 +58,7 @@ class CatalogResponse(SQLModel):
 
     phase_order: list[str]
     layers: list[CatalogLayer]
+    retired_strategies: list[CatalogRetiredStrategy] = []
 
 
 __all__ = [
@@ -55,5 +66,6 @@ __all__ = [
     "CatalogLayer",
     "CatalogPhase",
     "CatalogResponse",
+    "CatalogRetiredStrategy",
     "CatalogStrategy",
 ]

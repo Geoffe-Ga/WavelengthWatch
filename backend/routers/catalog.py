@@ -58,13 +58,19 @@ def get_catalog(*, response: Response, session: SessionDep) -> CatalogResponse:
                                 }
                             ],
                             "strategies": [
-                                {"id": 5, "strategy": "Cold Shower"}
+                                {"id": 18, "strategy": "Cold Shower", "color": "Beige"}
                             ]
                         }
                     ]
                 }
+            ],
+            "retired_strategies": [
+                {"id": 10, "strategy": "Kirtan", "color": "Purple", "phase_id": 6}
             ]
         }
+
+    ``retired_strategies`` have left the default set. Clients use them only to
+    name journal entries that logged one.
     """
 
     response.headers["Cache-Control"] = "public, max-age=3600"

@@ -78,9 +78,32 @@ def _load_strategies() -> list[Strategy]:
                 layer_id=int(row["layer_id"]),
                 color_layer_id=int(row["color_layer_id"]),
                 phase_id=int(row["phase_id"]),
+                retired=row["retired"].strip() == "1",
             )
         )
     return records
+
+
+def _sync_strategies(session: Session) -> bool:
+    """Bring the strategy table in line with ``strategy.csv``.
+
+    The CSV is the source of truth for the default set, so a deployed database
+    picks up new, renamed and retired strategies on its next start. Rows are
+    matched by id and never deleted: journal entries point at them.
+    """
+
+    changed = False
+    for wanted in _load_strategies():
+        existing = session.get(Strategy, wanted.id)
+        if existing is None:
+            session.add(wanted)
+            changed = True
+            continue
+        for field, value in wanted.model_dump(exclude={"id"}).items():
+            if getattr(existing, field) != value:
+                setattr(existing, field, value)
+                changed = True
+    return changed
 
 
 def _parse_optional_int(value: str) -> int | None:
@@ -122,7 +145,7 @@ def _load_journal() -> list[Journal]:
 
 
 def seed_database(session: Session) -> None:
-    """Populate the database with seed data when tables are empty."""
+    """Fill empty tables from the CSVs and keep the strategies up to date."""
 
     changes = False
     if not _table_has_rows(session, Layer):
@@ -134,8 +157,7 @@ def seed_database(session: Session) -> None:
     if not _table_has_rows(session, Curriculum):
         session.add_all(_load_curriculum())
         changes = True
-    if not _table_has_rows(session, Strategy):
-        session.add_all(_load_strategies())
+    if _sync_strategies(session):
         changes = True
     if not _table_has_rows(session, Journal):
         session.add_all(_load_journal())

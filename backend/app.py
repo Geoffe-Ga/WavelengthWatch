@@ -60,6 +60,7 @@ def create_application() -> FastAPI:
         app: FastAPI,
     ) -> AsyncIterator[None]:  # pragma: no cover - exercised via startup events
         database.create_db_and_tables()
+        database.add_strategy_retired_column(database.engine)
         with Session(database.engine) as session:
             database.rewrite_legacy_rest_entries(session)
             seed_database(session)

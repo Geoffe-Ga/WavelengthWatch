@@ -49,7 +49,7 @@ The backend deploys to [Railway](https://railway.app) from `railway.toml` at the
 
 - **Build/start**: Nixpacks installs from `backend/requirements.txt` and starts `uvicorn backend.app:app --host 0.0.0.0 --port $PORT`. Railway injects `$PORT`; never hardcode it.
 - **Health check**: Railway is configured to probe `/health` (returns `{"status":"ok"}`).
-- **Database**: the Railway Postgres plugin sets `DATABASE_URL`. The bare `postgres://` / `postgresql://` scheme is normalized to `postgresql+psycopg://` in `database.py` (psycopg 3 is the installed driver). Tables are created and CSV fixtures seeded idempotently on startup.
+- **Database**: the Railway Postgres plugin sets `DATABASE_URL`. The bare `postgres://` / `postgresql://` scheme is normalized to `postgresql+psycopg://` in `database.py` (psycopg 3 is the installed driver). Tables are created and CSV fixtures seeded idempotently on startup. Strategies also follow later changes to `strategy.csv`: new, renamed and retired ones reach the deployed database on the next start, and rows are never deleted.
 - **CORS**: `APP_ENV` is left unset (development default). The watch is a native `URLSession` client, so CORS does not apply; setting `APP_ENV=production` without `CORS_ALLOWED_ORIGINS` would crash the app on boot. Set both only when a browser client is added.
 - **Required env vars on Railway**: `DATABASE_URL` (from the Postgres plugin). No secrets are committed to git.
 - **Redeploys**: triggered automatically on push to `main`; can also be redeployed manually from the Railway dashboard.
