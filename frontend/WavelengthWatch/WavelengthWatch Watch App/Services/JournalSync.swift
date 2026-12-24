@@ -17,9 +17,10 @@ final class JournalSync: ObservableObject {
     case notAllowed
     /// The entries here went to another account, so nothing is sent.
     case differentAccount
-    /// The journal was erased somewhere else. Nothing is sent until the person
-    /// says so.
+    /// The journal was erased. Nothing is sent until the person says so.
     case gone
+    /// The person asked to erase it and no answer came. The same goes.
+    case maybeGone
   }
 
   /// The entries on this watch.
@@ -33,6 +34,8 @@ final class JournalSync: ObservableObject {
 
   @Published private(set) var status: Status = .idle
   @Published private(set) var counts = Counts()
+  /// When both sides last had the same.
+  @Published private(set) var lastSync: Date?
   @Published private(set) var refusals: [JournalSyncStore.Refusal] = []
 
   private let signIn: SignIn
@@ -43,7 +46,10 @@ final class JournalSync: ObservableObject {
   private let timeZone: () -> TimeZone
   private let sleep: @Sendable (TimeInterval) async throws -> Void
   private let logger = Logger(subsystem: "com.wavelengthwatch.watch", category: "JournalSync")
-  private var isRunning = false
+  private(set) var isRunning = false
+  /// Nothing may start while this is set, and what runs stops at the next step.
+  private(set) var isStopped = false
+  private var stopped: CheckedContinuation<Void, Never>?
   private var retry: Task<Void, Never>?
   private var signInWatch: Task<Void, Never>?
   private var connectionWatch: AnyCancellable?
@@ -106,9 +112,73 @@ final class JournalSync: ObservableObject {
   /// Sends every entry here to the account signed in now, after the old
   /// journal was erased or someone chose to use another account.
   func startNewJournal() async throws {
-    guard !isRunning, case let .signedIn(account) = await signIn.state else { return }
+    guard !isRunning, !isStopped, case let .signedIn(account) = await signIn.state else { return }
     try store.startNewJournal(for: account.id)
     try await sync(isAsked: true)
+  }
+
+  // MARK: - Erasing
+
+  /// Whether `whileStopped` still waits for a sync to end.
+  var isStopping: Bool { stopped != nil }
+
+  /// Does something once no request is on its way, and keeps new ones from
+  /// starting meanwhile. A sync beside an erase could start the journal again.
+  func whileStopped<T>(_ work: () async throws -> T) async rethrows -> T {
+    isStopped = true
+    defer { isStopped = false }
+    if isRunning { await withCheckedContinuation { stopped = $0 } }
+    return try await work()
+  }
+
+  /// To call before asking the server to erase the journal, in case no answer
+  /// comes. If the server gave this watch no journal ID yet, it can't tell the
+  /// watch later that the journal is gone, and would start a new one.
+  ///
+  /// - Returns: what to do if the server says no. It undoes only this, because
+  ///   an earlier erase without an answer may still have worked.
+  func journalMayBeErased(from accountID: String) throws -> () throws -> Void {
+    let owner = try store.accountID()
+    guard [nil, accountID].contains(owner), try store.place().journal == nil,
+          try store.presence() == .there else { return {} }
+    // Claimed too, so that nobody else is told they asked for it.
+    try store.claim(for: accountID)
+    try store.setPresence(.unknown)
+    return { [store] in
+      try store.setPresence(.there)
+      if owner == nil { try store.unclaim() }
+    }
+  }
+
+  /// Nothing is sent to the account again until the person says so. Without
+  /// entries here there is nothing to ask, and the next sign-in starts afresh.
+  ///
+  /// - Returns: how many entries stay on this watch. Nil when there are none,
+  ///   or when they go with another account and so aren't what was erased.
+  func journalWasErased(from accountID: String) throws -> Int? {
+    guard try [nil, accountID].contains(store.accountID()) else { return nil }
+    retry?.cancel()
+    try count()
+    guard counts.total > 0 else {
+      try store.startNewJournal(for: nil)
+      return nil
+    }
+    try store.claim(for: accountID)
+    try store.setPresence(.erased)
+    status = .gone
+    return counts.total
+  }
+
+  /// Erases every entry on this watch, and every copy of them.
+  func eraseEntriesHere() throws {
+    do {
+      try store.eraseEntries()
+    } catch {
+      // From the file system or SQLite, so never an entry.
+      logger.error("Entries not erased: \(error.localizedDescription, privacy: .public)")
+      throw error
+    }
+    try count()
   }
 
   private func wait(until time: Date, canAsk: Bool) {
@@ -130,6 +200,8 @@ final class JournalSync: ObservableObject {
     defer {
       isRunning = false
       try? count()
+      stopped?.resume()
+      stopped = nil
     }
 
     guard case let .signedIn(account) = await signIn.state else {
@@ -140,9 +212,10 @@ final class JournalSync: ObservableObject {
       status = .differentAccount
       return
     }
-    guard try !store.isGone() else {
-      status = .gone
-      return
+    switch try store.presence() {
+    case .there: break
+    case .erased: status = .gone; return
+    case .unknown: status = .maybeGone; return
     }
     if let pause = try store.pause(), pause.until > now(), pause.isServers || !isAsked {
       // What to do about a sign-in that wasn't accepted is worth more to say.
@@ -162,7 +235,7 @@ final class JournalSync: ObservableObject {
 
   private func stopped(by error: JournalSyncError?) throws {
     if error == .gone {
-      try store.markGone()
+      try store.setPresence(.erased)
       status = .gone
       return
     }
@@ -181,6 +254,10 @@ final class JournalSync: ObservableObject {
     var limit = Self.batchSize
     var hasMore = true
     while hasMore {
+      guard !isStopped else {
+        status = .idle
+        return
+      }
       // Someone else may have signed in since the last request.
       guard case .signedIn(account) = await signIn.state else {
         status = .idle
@@ -224,7 +301,7 @@ final class JournalSync: ObservableObject {
       // logged and goes next.
       if hasMore, !hasMoved, response.more || !changes.isEmpty { throw JournalSyncError.unavailable(retryAfter: nil) }
     }
-    try store.recordSuccess()
+    try store.recordSuccess(now: now())
     retry?.cancel()
     status = .upToDate
   }
@@ -239,5 +316,6 @@ final class JournalSync: ObservableObject {
   private func count() throws {
     counts = try Counts(total: store.entryCount(), stored: store.storedCount())
     refusals = try store.refusals()
+    lastSync = try store.lastSync()
   }
 }

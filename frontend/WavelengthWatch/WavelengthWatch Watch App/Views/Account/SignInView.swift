@@ -40,16 +40,7 @@ struct SignInView: View {
     Text("On your phone or computer, open")
       .font(.footnote)
       .multilineTextAlignment(.center)
-    // Never wrapped: a hyphen added at a line's end would be typed too.
-    VStack(spacing: 0) {
-      ForEach(Self.addressLines(code.address), id: \.self) { line in
-        Text(line)
-          .font(.footnote.bold())
-          .lineLimit(1)
-          .minimumScaleFactor(0.5)
-      }
-    }
-    .accessibilityElement(children: .combine)
+    TypedAddress(url: code.address)
     Text("and enter")
       .font(.footnote)
     Text(code.userCode)
@@ -70,17 +61,35 @@ struct SignInView: View {
     }
   }
 
-  /// The address without `https://`, split where nobody will miss it.
-  static func addressLines(_ url: URL) -> [String] {
-    [url.host() ?? "", url.path()].filter { !$0.isEmpty && $0 != "/" }
-  }
-
   static func message(for problem: SignInError) -> String {
     switch problem {
     case .codeExpired: "That code ran out."
     case .denied: "The sign-in was refused on the other device."
     case .unavailable, .notSignedIn: "Can't reach the sign-in service. Check your connection."
     }
+  }
+}
+
+/// An address to type on another device.
+struct TypedAddress: View {
+  let url: URL
+
+  var body: some View {
+    // Never wrapped: a hyphen added at a line's end would be typed too.
+    VStack(spacing: 0) {
+      ForEach(Self.lines(url), id: \.self) { line in
+        Text(line)
+          .font(.footnote.bold())
+          .lineLimit(1)
+          .minimumScaleFactor(0.5)
+      }
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  /// The address without `https://`, split where nobody will miss it.
+  static func lines(_ url: URL) -> [String] {
+    [url.host() ?? "", url.path()].filter { !$0.isEmpty && $0 != "/" }
   }
 }
 

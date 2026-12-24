@@ -41,7 +41,9 @@ final class SyncSettingsViewModel: ObservableObject {
   /// Marks onboarding as complete.
   ///
   /// Called when user finishes the first-run onboarding flow.
-  func completeOnboarding() {
+  /// - Parameter usesOldUpload: what the person chose, or nil if nobody asked.
+  func completeOnboarding(usesOldUpload: Bool? = nil) {
+    if let usesOldUpload { cloudSyncEnabled = usesOldUpload }
     syncSettings.hasCompletedOnboarding = true
     hasCompletedOnboarding = true
   }
