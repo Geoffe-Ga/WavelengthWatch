@@ -44,6 +44,10 @@ struct JournalSyncStore {
         is_listed INTEGER NOT NULL DEFAULT 0,
         is_deleted INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS last_sync (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        finished_at REAL NOT NULL
+      );
       INSERT OR IGNORE INTO sync_state (id) VALUES (1);
       CREATE INDEX IF NOT EXISTS idx_pending_change_entry ON pending_change(entry_id);
     """)
@@ -102,6 +106,22 @@ struct JournalSyncStore {
       try run("UPDATE sync_state SET account_id = ?, is_gone = 0", [.text(accountID)])
       // It may take what the other one refused.
       try run("UPDATE pending_change SET rejected_reason = NULL")
+    }
+  }
+
+  /// Erases every entry, the copies of the journal beside it, and what the old
+  /// upload still had to send. Strategies someone added stay.
+  ///
+  /// The copies go first: if something fails, the journal itself is whole.
+  func eraseEntries() throws {
+    try JournalSafeCopy.removeAll(besideDatabaseAt: database.databasePath)
+    // Writes over what it deletes.
+    try database.execRaw("PRAGMA secure_delete = ON")
+    try inTransaction {
+      for table in ["journal_entry", "pending_change", "stored_entry", "last_sync", "sync_state"] {
+        try run("DELETE FROM \(table)")
+      }
+      try run("INSERT INTO sync_state (id) VALUES (1)")
     }
   }
 
@@ -215,8 +235,13 @@ struct JournalSyncStore {
     )
   }
 
-  func recordSuccess() throws {
+  func recordSuccess(now: Date) throws {
     try run("UPDATE sync_state SET failed_tries = 0, retry_at = NULL, is_servers_pause = 0")
+    try run("INSERT OR REPLACE INTO last_sync (id, finished_at) VALUES (1, ?)", [.real(now.timeIntervalSince1970)])
+  }
+
+  func lastSync() throws -> Date? {
+    try rows("SELECT finished_at FROM last_sync") { $0.real(0).map(Date.init(timeIntervalSince1970:)) }.first ?? nil
   }
 
   // MARK: - What the server said

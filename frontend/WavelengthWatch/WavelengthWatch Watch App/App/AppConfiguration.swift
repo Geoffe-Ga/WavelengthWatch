@@ -13,6 +13,8 @@ extension Bundle: BundleProtocol {}
 struct SignInConfiguration: Equatable, Sendable {
   let issuer: URL
   let clientID: String
+  /// The page that deletes the whole account.
+  let deletionPage: URL
 }
 
 struct AppConfiguration {
@@ -21,8 +23,9 @@ struct AppConfiguration {
 
   let apiBaseURL: URL
 
-  /// Nil unless both `CLERK_ISSUER` and `CLERK_CLIENT_ID` are set, which keeps
-  /// signing in out of the app.
+  /// Nil unless `CLERK_ISSUER`, `CLERK_CLIENT_ID` and `ACCOUNT_DELETION_URL` are
+  /// all set, which keeps signing in out of the app. An app that offers an
+  /// account has to offer its deletion too.
   let signIn: SignInConfiguration?
 
   init(bundle: BundleProtocol = Bundle.main) {
@@ -49,9 +52,11 @@ struct AppConfiguration {
   private static func loadSignIn(from bundle: BundleProtocol) -> SignInConfiguration? {
     guard let clientID = load("CLERK_CLIENT_ID", from: bundle), !clientID.isEmpty,
           let issuer = load("CLERK_ISSUER", from: bundle).flatMap({ URL(string: $0) }),
-          issuer.scheme == "https"
+          issuer.scheme == "https",
+          let deletionPage = load("ACCOUNT_DELETION_URL", from: bundle).flatMap({ URL(string: $0) }),
+          deletionPage.scheme == "https"
     else { return nil }
-    return SignInConfiguration(issuer: issuer, clientID: clientID)
+    return SignInConfiguration(issuer: issuer, clientID: clientID, deletionPage: deletionPage)
   }
 
   private static func load(_ key: String, from bundle: BundleProtocol) -> String? {

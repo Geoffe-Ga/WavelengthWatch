@@ -8,12 +8,14 @@ import SQLite3
 enum JournalSafeCopy {
   enum Failure: Error, Equatable, LocalizedError {
     case notCopied(String)
+    case notRemoved(String)
     case damaged(String)
     case countDiffers(expected: Int, found: Int)
 
     var errorDescription: String? {
       switch self {
       case let .notCopied(message): "copy failed: \(message)"
+      case let .notRemoved(message): "copy can't be removed: \(message)"
       case let .damaged(message): "copy is damaged: \(message)"
       case let .countDiffers(expected, found): "copy has \(found) of \(expected) entries"
       }
@@ -34,9 +36,26 @@ enum JournalSafeCopy {
   static func nextPath(forDatabaseAt databasePath: String) -> String {
     let first = path(forDatabaseAt: databasePath)
     guard FileManager.default.fileExists(atPath: first) else { return first }
+    return retryPath(for: first)
+  }
+
+  private static func retryPath(for first: String) -> String {
     let retry = URL(fileURLWithPath: first)
     let name = retry.deletingPathExtension().lastPathComponent
     return retry.deletingLastPathComponent().appendingPathComponent("\(name)-retry.sqlite").path
+  }
+
+  /// Removes every copy, and the old upload's queue, which holds entries too.
+  /// Only for someone who asked to erase their entries.
+  static func removeAll(besideDatabaseAt databasePath: String) throws {
+    let folder = URL(fileURLWithPath: databasePath).deletingLastPathComponent()
+    let first = path(forDatabaseAt: databasePath)
+    let files = [first, retryPath(for: first), folder.appendingPathComponent("journal_queue.sqlite").path]
+    for file in files.flatMap({ [$0, $0 + ".partial"] }) {
+      for suffix in ["", "-journal", "-wal", "-shm"] where unlink(file + suffix) != 0 && errno != ENOENT {
+        throw Failure.notRemoved(String(cString: strerror(errno)))
+      }
+    }
   }
 
   /// Copies the open database to `copyPath` and checks the result.

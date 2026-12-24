@@ -33,6 +33,8 @@ final class JournalSync: ObservableObject {
 
   @Published private(set) var status: Status = .idle
   @Published private(set) var counts = Counts()
+  /// When both sides last had the same.
+  @Published private(set) var lastSync: Date?
   @Published private(set) var refusals: [JournalSyncStore.Refusal] = []
 
   private let signIn: SignIn
@@ -44,6 +46,9 @@ final class JournalSync: ObservableObject {
   private let sleep: @Sendable (TimeInterval) async throws -> Void
   private let logger = Logger(subsystem: "com.wavelengthwatch.watch", category: "JournalSync")
   private var isRunning = false
+  /// Nothing may start while this is set, and what runs stops at the next step.
+  private var isStopped = false
+  private var stopped: CheckedContinuation<Void, Never>?
   private var retry: Task<Void, Never>?
   private var signInWatch: Task<Void, Never>?
   private var connectionWatch: AnyCancellable?
@@ -106,9 +111,40 @@ final class JournalSync: ObservableObject {
   /// Sends every entry here to the account signed in now, after the old
   /// journal was erased or someone chose to use another account.
   func startNewJournal() async throws {
-    guard !isRunning, case let .signedIn(account) = await signIn.state else { return }
+    guard !isRunning, !isStopped, case let .signedIn(account) = await signIn.state else { return }
     try store.startNewJournal(for: account.id)
     try await sync(isAsked: true)
+  }
+
+  // MARK: - Erasing
+
+  /// Does something once no request is on its way, and keeps new ones from
+  /// starting meanwhile. A sync beside an erase could start the journal again.
+  func whileStopped<T>(_ work: () async throws -> T) async rethrows -> T {
+    isStopped = true
+    defer { isStopped = false }
+    if isRunning { await withCheckedContinuation { stopped = $0 } }
+    return try await work()
+  }
+
+  /// Nothing is sent to the account again until the person says so.
+  ///
+  /// - Returns: how many entries stay on this watch. Nil when there are none,
+  ///   or when they go with another account and so aren't what was erased.
+  func journalWasErased(from accountID: String) throws -> Int? {
+    guard try [nil, accountID].contains(store.accountID()) else { return nil }
+    try store.claim(for: accountID)
+    try store.markGone()
+    retry?.cancel()
+    status = .gone
+    try count()
+    return counts.total == 0 ? nil : counts.total
+  }
+
+  /// Erases every entry on this watch, and every copy of them.
+  func eraseEntriesHere() throws {
+    try store.eraseEntries()
+    try count()
   }
 
   private func wait(until time: Date, canAsk: Bool) {
@@ -125,11 +161,13 @@ final class JournalSync: ObservableObject {
 
   /// Sends what waits and takes in what is new, until neither side has more.
   func sync(isAsked: Bool = false) async throws {
-    guard !isRunning else { return }
+    guard !isRunning, !isStopped else { return }
     isRunning = true
     defer {
       isRunning = false
       try? count()
+      stopped?.resume()
+      stopped = nil
     }
 
     guard case let .signedIn(account) = await signIn.state else {
@@ -181,6 +219,10 @@ final class JournalSync: ObservableObject {
     var limit = Self.batchSize
     var hasMore = true
     while hasMore {
+      guard !isStopped else {
+        status = .idle
+        return
+      }
       // Someone else may have signed in since the last request.
       guard case .signedIn(account) = await signIn.state else {
         status = .idle
@@ -224,7 +266,7 @@ final class JournalSync: ObservableObject {
       // logged and goes next.
       if hasMore, !hasMoved, response.more || !changes.isEmpty { throw JournalSyncError.unavailable(retryAfter: nil) }
     }
-    try store.recordSuccess()
+    try store.recordSuccess(now: now())
     retry?.cancel()
     status = .upToDate
   }
@@ -239,5 +281,6 @@ final class JournalSync: ObservableObject {
   private func count() throws {
     counts = try Counts(total: store.entryCount(), stored: store.storedCount())
     refusals = try store.refusals()
+    lastSync = try store.lastSync()
   }
 }

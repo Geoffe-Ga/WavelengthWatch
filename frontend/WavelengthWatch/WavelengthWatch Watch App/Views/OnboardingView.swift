@@ -21,6 +21,7 @@ import SwiftUI
 struct OnboardingView: View {
   @ObservedObject var viewModel: SyncSettingsViewModel
   @Binding var isPresented: Bool
+  @EnvironmentObject private var account: AccountViewModel
 
   @State private var selectedMode: StorageMode = .localOnly
 
@@ -71,17 +72,14 @@ struct OnboardingView: View {
           .multilineTextAlignment(.center)
           .accessibilityIdentifier("onboarding_welcome_title")
 
-        Text("How would you like to store your journal?")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .multilineTextAlignment(.center)
-          .accessibilityIdentifier("onboarding_storage_question")
-
-        VStack(spacing: 12) {
-          storageOption(.localOnly)
-          storageOption(.cloudSynced)
+        if account.isAvailable {
+          Text("Your journal stays on this watch, and everything works without an account.")
+            .font(.caption)
+            .multilineTextAlignment(.center)
+            .accessibilityIdentifier("onboarding_local_journal")
+        } else {
+          storageChoice
         }
-        .accessibilityIdentifier("onboarding_storage_options")
 
         Button {
           completeOnboarding()
@@ -90,17 +88,37 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity)
         }
         .wlPrimaryButtonStyle()
-        .accessibilityLabel("Continue with selected storage mode")
+        .accessibilityLabel(account.isAvailable ? "Continue" : "Continue with selected storage mode")
         .accessibilityIdentifier("onboarding_continue_button")
 
-        Text("You can change this anytime in Settings")
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-          .multilineTextAlignment(.center)
-          .accessibilityIdentifier("onboarding_settings_hint")
+        Text(
+          account.isAvailable
+            ? "To keep it in an account too, sign in under Menu > Account."
+            : "You can change this anytime in Settings"
+        )
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .accessibilityIdentifier("onboarding_settings_hint")
       }
       .padding()
     }
+  }
+
+  /// Where the old upload sends entries, which signing in replaces.
+  @ViewBuilder
+  private var storageChoice: some View {
+    Text("How would you like to store your journal?")
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .multilineTextAlignment(.center)
+      .accessibilityIdentifier("onboarding_storage_question")
+
+    VStack(spacing: 12) {
+      storageOption(.localOnly)
+      storageOption(.cloudSynced)
+    }
+    .accessibilityIdentifier("onboarding_storage_options")
   }
 
   private func storageOption(_ mode: StorageMode) -> some View {
@@ -154,8 +172,8 @@ struct OnboardingView: View {
   }
 
   private func completeOnboarding() {
-    viewModel.cloudSyncEnabled = (selectedMode == .cloudSynced)
-    viewModel.completeOnboarding()
+    // Nothing is chosen when there is an account, so an old choice stays.
+    viewModel.completeOnboarding(usesOldUpload: account.isAvailable ? nil : selectedMode == .cloudSynced)
     isPresented = false
   }
 }
@@ -167,6 +185,7 @@ struct OnboardingView_Previews: PreviewProvider {
       viewModel: SyncSettingsViewModel(),
       isPresented: .constant(true)
     )
+    .environmentObject(AccountViewModel(signIn: nil))
   }
 }
 #endif

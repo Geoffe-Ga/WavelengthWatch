@@ -5,7 +5,7 @@ import Testing
 
 /// A server that keeps changes in memory, following
 /// `backend/docs/journal-sync.md`. Changes are numbered from 1.
-private actor PretendServer: JournalSyncTransport {
+actor PretendServer: JournalSyncTransport {
   private(set) var journal: UUID?
   private(set) var log: [JournalChange] = []
   private(set) var requests: [JournalSyncRequest] = []
@@ -92,7 +92,7 @@ private actor PretendServer: JournalSyncTransport {
   }
 }
 
-private actor PretendSignIn: SignIn {
+actor PretendSignIn: SignIn {
   var state: SignInState
   private var listener: AsyncStream<SignInState>.Continuation?
 
@@ -115,11 +115,11 @@ private actor PretendSignIn: SignIn {
 
   func start() async throws {}
   func currentToken() async throws -> String { "token" }
-  func signOut() async { state = .signedOut }
+  func signOut() async { become(.signedOut) }
 }
 
 @MainActor
-private final class Watch {
+final class Watch {
   static let start = Date(timeIntervalSince1970: 1_780_000_000.123456)
 
   final class Hands: @unchecked Sendable { var now = Watch.start }

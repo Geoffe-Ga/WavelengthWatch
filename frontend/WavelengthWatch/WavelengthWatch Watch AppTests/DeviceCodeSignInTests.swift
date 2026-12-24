@@ -384,7 +384,7 @@ struct AccountViewModelTests {
 
   @Test func theAddressIsShortEnoughToType() throws {
     let url = try #require(URL(string: "https://accounts.example.com/device?user_code=BCDF"))
-    #expect(SignInView.addressLines(url) == ["accounts.example.com", "/device"])
+    #expect(TypedAddress.lines(url) == ["accounts.example.com", "/device"])
   }
 }
 
@@ -408,7 +408,10 @@ private struct World {
 
   func signIn() -> DeviceCodeSignIn {
     DeviceCodeSignIn(
-      configuration: SignInConfiguration(issuer: URL(string: "https://clerk.example.com")!, clientID: "client"),
+      configuration: SignInConfiguration(
+        issuer: URL(string: "https://clerk.example.com")!, clientID: "client",
+        deletionPage: URL(string: "https://accounts.example.com/delete")!
+      ),
       transport: service,
       store: store,
       now: { clock.now },

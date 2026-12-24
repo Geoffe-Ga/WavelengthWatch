@@ -9,8 +9,17 @@ struct JournalSyncSection: View {
     Section {
       HStack(spacing: 8) {
         if sync.status == .sending { ProgressView().frame(width: 16, height: 16) }
-        Text(Self.summary(sync.status, sync.counts))
-          .font(.footnote)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(Self.summary(sync.status, sync.counts))
+            .font(.footnote)
+          if let date = sync.lastSync, Self.showsLastSync(sync.status) {
+            TimelineView(.everyMinute) { _ in
+              Text(Self.lastSync(date, now: Date()))
+                .font(.caption2)
+                .foregroundStyle(WLColorTokens.secondaryText)
+            }
+          }
+        }
       }
       .accessibilityElement(children: .combine)
 
@@ -51,6 +60,21 @@ struct JournalSyncSection: View {
         }
       }
     }
+  }
+
+  /// Not once the entries here and the account have parted.
+  static func showsLastSync(_ status: JournalSync.Status) -> Bool {
+    switch status {
+    case .idle, .sending, .upToDate, .waiting, .notAllowed: true
+    case .differentAccount, .gone: false
+    }
+  }
+
+  static func lastSync(_ date: Date, now: Date) -> String {
+    guard now.timeIntervalSince(date) >= 60 else { return "Synced just now." }
+    let formatter = RelativeDateTimeFormatter()
+    formatter.locale = Locale(identifier: "en_US")
+    return "Synced \(formatter.localizedString(for: date, relativeTo: now))."
   }
 
   static func summary(_ status: JournalSync.Status, _ counts: JournalSync.Counts) -> String {
