@@ -189,6 +189,12 @@ class EntryWrittenOut(EntryOut):
 
 
 class EntriesOut(BaseModel):
+    """A page of entries. The zone is for those that don't say their offset.
+
+    It is null when nothing has been synced yet.
+    """
+
+    time_zone: str | None
     entries: list[EntryOut]
     more: bool
 

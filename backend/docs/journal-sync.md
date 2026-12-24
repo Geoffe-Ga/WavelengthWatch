@@ -119,6 +119,7 @@ every journal a new ID, and the next sync answers 409. The device then:
 
 ```json
 {
+  "time_zone": "America/Los_Angeles",
   "entries": [{
     "entry_id": "a31f…", "added_by": "watch",
     "created_at": "2026-12-24T07:30:00.123000Z", "utc_offset_minutes": -480,
@@ -133,7 +134,9 @@ Newest check-in first, without deleted entries. `limit` runs from 1 to 200.
 `from` is included, `to` is not, and both must say their time zone. For the next
 page, give `before` the last `entry_id` you have. If that entry has been deleted
 since, the answer is 404: start again from the first page. `added_by` is `watch`
-or `goblin`.
+or `goblin`. `time_zone` is the last one that the watch sent, for entries that don't
+say how far they were from UTC. It is null until the first sync, and UTC until
+the watch has sent one.
 
 ## The history
 
