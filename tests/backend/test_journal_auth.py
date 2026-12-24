@@ -13,6 +13,7 @@ from io import BytesIO
 from threading import Event
 from typing import Annotated, Any
 from urllib.error import URLError
+from urllib.request import Request
 
 import jwt
 import pytest
@@ -256,15 +257,16 @@ def test_the_keys_come_from_the_issuers_own_address(
 ) -> None:
     asked = []
 
-    def urlopen(address: str, timeout: float) -> BytesIO:
-        asked.append((address, timeout))
+    def urlopen(request: Request, timeout: float) -> BytesIO:
+        asked.append((request.full_url, request.get_header("User-agent"), timeout))
         return BytesIO(b"x" * size)
 
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
 
     size = 200_000
     assert fetch_key_set(ISSUER) == b"x" * size
-    assert asked == [(ISSUER + "/.well-known/jwks.json", 5)]
+    address = ISSUER + "/.well-known/jwks.json"
+    assert asked == [(address, "WavelengthWatch", 5)]
     size = 300_000
     with pytest.raises(ValueError, match="too long"):
         fetch_key_set(ISSUER)

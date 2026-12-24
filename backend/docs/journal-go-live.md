@@ -65,6 +65,15 @@ Changes to this database only ever add tables or columns, so going back means
 deploying the previous version of the server. Restore from the backup only if
 rows were lost, only into an empty database, and only on the owner's yes.
 
+A device may hold changes that a backup doesn't. So before the server starts on a
+restored database that has a `journal_account` table, give every journal a new
+ID. Each device is then told to read its journal again (see
+[after a restore](journal-sync.md#after-a-restore-409)):
+
+```sql
+UPDATE journal_account SET journal_id = gen_random_uuid(), restored_at = now();
+```
+
 ## The watch's own copy
 
 In Xcode, open **Window > Devices and Simulators**, choose the watch, select

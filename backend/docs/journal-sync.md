@@ -1,0 +1,134 @@
+# How a device keeps a signed-in journal
+
+For the watch app and Wavelength Goblin. The routes exist only while
+`WAVELENGTH_JOURNAL=1`. How a request proves who is asking is in
+[the backend README](../README.md#the-signed-in-journal).
+
+## Changes
+
+A journal is a list of changes that is only ever added to. A change is one of:
+
+```json
+{
+  "kind": "put",
+  "change_id": "7d0c…", "entry_id": "a31f…",
+  "created_at": "2026-12-23T23:30:00.123-08:00",
+  "utc_offset_minutes": -480,
+  "curriculum_id": 4, "secondary_curriculum_id": null,
+  "strategy_id": 17, "own_strategy_id": null,
+  "initiated_by": "self"
+}
+{ "kind": "delete", "change_id": "91b2…", "entry_id": "a31f…" }
+```
+
+- `entry_id` is made once, when the check-in is logged, and never changes.
+  `change_id` is made for each change, and stays the same however often that
+  change is sent.
+- **Compare IDs as UUIDs, never as text.** The server writes them in lowercase,
+  and Swift's `uuidString` is in uppercase.
+- A `put` is the whole entry as it should read from now on, both the first time
+  and for a correction. Send every field again, or the correction empties it.
+- `initiated_by` is `self` or `scheduled`. Left out, it becomes `self`, so a
+  correction must send the entry's own. It can't be null.
+- `created_at` is ISO 8601 with a `T` and a time zone. The server answers in UTC,
+  with six digits after the second or none at all, so read both.
+- Leave `utc_offset_minutes` empty when it isn't known. Never guess it.
+- `curriculum_id` may be empty, for old check-ins that named no feeling.
+
+## Syncing
+
+`POST /api/v2/journal/sync`
+
+```json
+{ "journal": null, "cursor": 0, "changes": [] }
+```
+
+`journal` and `cursor` are the ones from the last answer, or `null` and 0 the
+first time. Send at most 200 changes, oldest first.
+
+```json
+{
+  "journal": "5e0a…",
+  "accepted": ["7d0c…"],
+  "rejected": [{ "index": 1, "change_id": "91b2…", "reason": "bad_date" }],
+  "changes": [{ "seq": 12, "source": "goblin", "kind": "put", "…": "…" }],
+  "cursor": 12,
+  "more": false
+}
+```
+
+A device:
+
+1. Sends its waiting changes, and forgets one only when its ID is in `accepted`.
+2. Applies `changes` in order. A `put` replaces the entry. A `delete` removes it
+   for good, and any later `put` for it is ignored. In a `delete`, every field
+   from `created_at` on is null.
+3. Applies its own waiting changes again on top. Its earlier changes come back in
+   `changes`, and one of them can be older than a correction still waiting.
+4. Saves `journal` and `cursor` together with what it applied.
+5. Asks again while `more` is true.
+
+When no answer arrives, send the same changes again. Nothing is stored twice.
+
+The last correction the server receives is the one that shows. A delete wins
+over everything, whenever it arrives.
+
+## A rejected change
+
+The others in the request are still stored. Keep the change, show it, and don't
+send it again as it is.
+
+| `reason` | What it means |
+| --- | --- |
+| `malformed` | A part is missing, unknown or of the wrong kind. `change_id` may be null, so use `index` |
+| `bad_date` | Before 2020, or more than a day ahead |
+| `bad_offset` | Outside -720 to 840 minutes |
+| `unknown_feeling`, `unknown_strategy` | Not in the catalog. Retired strategies are |
+| `not_added_here` | The goblin may change only entries that it added |
+| `unknown_entry` | The goblin asked to delete an entry that isn't there |
+| `change_id_used` | That `change_id` belongs to another entry |
+| `journal_full` | 50,000 entries, deleted ones included, or four times as many changes. Deleting an entry that is there always fits |
+
+## Other answers
+
+| Status | What a device does |
+| --- | --- |
+| 401 | Asks the person to sign in again, and keeps everything |
+| 403 | This sign-in may only read |
+| 400, 422 | The request itself can't be read. Nothing was stored, and sending it again won't help |
+| 409 | The journal was put back from a backup. See below |
+| 410 | This device's copy is of another journal: it was erased, or someone else has signed in. Stop, and ask the person before sending anything |
+| 413 | More than 200 changes. Send fewer |
+| 500 | Nothing was stored. Tries again later |
+| 429, 503 | Waits as long as `Retry-After` says, then sends the same again |
+
+## After a restore (409)
+
+A backup can lack changes that a device was told were stored. So a restore gives
+every journal a new ID, and the next sync answers 409. The device then:
+
+1. Reads the whole journal with `journal` null and `cursor` 0, sending nothing.
+2. Sends a `put` with a new `change_id` for each entry in its own copy that the
+   server doesn't have, and then its waiting changes.
+
+## Reading the journal as it stands
+
+`GET /api/v2/journal/entries?from=&to=&limit=50&before=`
+
+```json
+{
+  "entries": [{
+    "entry_id": "a31f…", "added_by": "watch",
+    "created_at": "2026-12-24T07:30:00.123000Z", "utc_offset_minutes": -480,
+    "curriculum_id": 4, "secondary_curriculum_id": null,
+    "strategy_id": 17, "own_strategy_id": null, "initiated_by": "self"
+  }],
+  "more": false
+}
+```
+
+Newest check-in first, without deleted entries. `limit` runs from 1 to 200.
+`from` is included, `to` is not, and both must say their time zone. For the next
+page, give `before` the last `entry_id` you have. If that entry has been deleted
+since, the answer is 404: start again from the first page. `added_by` is `watch`
+or `goblin`.

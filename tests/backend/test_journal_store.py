@@ -34,6 +34,7 @@ from backend.journal.store import (
     current_entries,
     lock_account,
     open_account,
+    stored_among,
 )
 from backend.models import InitiatedBy
 
@@ -188,16 +189,17 @@ def test_a_deleted_entry_is_gone_even_when_a_correction_comes_after(
     assert len(changes_after(session, account.id, seq=0, limit=10)) == 4
 
 
-def test_a_change_sent_again_is_stored_once(session: Session) -> None:
-    account = open_account(session, ISSUER, "user_a", NOW)
+def test_a_stored_change_is_found_by_its_id_in_its_own_account(
+    session: Session,
+) -> None:
+    mine = open_account(session, ISSUER, "user_a", NOW)
+    theirs = open_account(session, ISSUER, "user_b", NOW)
     change = _put(ENTRY_A, 4)
-    locked = lock_account(session, account.id)
+    _add(session, mine, change)
+    ids = [change.change_id, uuid4()]
 
-    assert add_change(session, locked, change, NOW) is True
-    assert add_change(session, locked, change, NOW + timedelta(days=90)) is False
-
-    assert locked.last_seq == 1
-    assert len(changes_after(session, account.id, seq=0, limit=10)) == 1
+    assert stored_among(session, mine.id, ids) == {change.change_id: ENTRY_A}
+    assert stored_among(session, theirs.id, ids) == {}
 
 
 def test_each_account_counts_from_one_and_sees_only_its_own(session: Session) -> None:
@@ -320,7 +322,7 @@ def test_a_failed_write_never_quotes_the_row(session: Session) -> None:
     with pytest.raises(IntegrityError) as raised:
         session.flush()
 
-    assert "ck_journal_change_put_is_whole" in str(raised.value)
+    assert "ck_journal_change_put_has_a_moment" in str(raised.value)
     printed = "".join(traceback.format_exception(raised.value))
     assert "987654" not in printed
     assert str(account_id) not in printed
@@ -355,7 +357,7 @@ def test_writers_at_the_same_moment_never_share_a_number(postgres: Engine) -> No
     def write(session: Session, number: int) -> None:
         for _ in range(5):
             locked = lock_account(session, account_id)
-            assert add_change(session, locked, _put(uuid4(), number + 1), NOW)
+            add_change(session, locked, _put(uuid4(), number + 1), NOW)
             session.commit()
 
     _all_at_once(postgres, 4, write)
@@ -374,6 +376,7 @@ def test_a_writer_waits_for_the_one_before_it(postgres: Engine) -> None:
         account_id = open_account(first, ISSUER, "user_a", NOW).id
         first.commit()
         add_change(first, lock_account(first, account_id), _put(ENTRY_A, 4), NOW)
+        first.flush()
 
         second.connection().exec_driver_sql("SET LOCAL lock_timeout = '50ms'")
         with pytest.raises(Exception, match="lock timeout"):
@@ -395,7 +398,7 @@ def test_the_lock_reads_what_the_last_writer_left(postgres: Engine) -> None:
         add_change(quick, lock_account(quick, account_id), _put(ENTRY_A, 4), NOW)
         quick.commit()
 
-        assert add_change(slow, lock_account(slow, account_id), _put(ENTRY_B, 5), NOW)
+        add_change(slow, lock_account(slow, account_id), _put(ENTRY_B, 5), NOW)
         slow.commit()
 
         rows = changes_after(quick, account_id, seq=0, limit=10)
