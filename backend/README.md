@@ -76,6 +76,35 @@ curl http://localhost:8000/health
 
 Until sign-in exists, a request can load the catalog and send a new journal entry, and nothing else: every other route answers 403 (`backend/access.py`). To use them all on your own machine, start the server with `WAVELENGTH_ALL_ROUTES=1`. Never set that on a deployed server.
 
+## The signed-in journal
+
+Off unless `WAVELENGTH_JOURNAL=1`. While it is off, the server has none of its
+routes and creates none of its tables. Turning it on for the live server needs
+the owner's yes (see `docs/journal-go-live.md`).
+
+| Setting | What it holds |
+| --- | --- |
+| `CLERK_ISSUER` | Clerk's address for this instance, `https://` and no final slash |
+| `WAVELENGTH_WATCH_CLIENT_IDS` | The OAuth clients whose tokens count, separated by commas |
+| `WAVELENGTH_GOBLIN_KEY` | At least 32 characters, shared with Wavelength Goblin's gateway. A secret |
+| `WAVELENGTH_JOURNAL_REQUESTS_PER_MINUTE` | For each account, 60 if left out |
+
+The server refuses to start with the journal on and any of the first three
+missing. A request proves who is asking in one of two ways:
+
+- **The watch** sends a Clerk OAuth access token, checked against the keys Clerk
+  publishes. Anyone who signs in has a journal, with no paid or invited check.
+- **Wavelength Goblin** sends a pass for one person and at most 60 seconds:
+  `wavelength-pass-v1.<payload>.<signature>`. The payload is JSON in URL-safe
+  base64 without padding, with `aud` (`wavelength-journal`), `sub`, `scopes`
+  (`["read"]` or `["read", "write"]`), `iat` and `exp`. The signature is
+  HMAC-SHA256 with the shared key over everything before the last dot.
+
+Every failed check answers 401 with the same words. 403 means the sign-in is
+good but may only read, and 429 says when to come back. 503 means the token
+can't be checked yet, because Clerk's keys can't be read or it names a key newer
+than the ones at hand. Nobody has been signed out: wait, then send it again.
+
 ## Example Requests
 
 Reading journals, and every write except a new journal entry, needs `WAVELENGTH_ALL_ROUTES=1`.
