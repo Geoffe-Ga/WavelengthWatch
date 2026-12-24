@@ -172,3 +172,13 @@ def test_log_record_factory_invokes_filter(caplog: pytest.LogCaptureFixture):
     log_output = caplog.text
     assert logging_config.REDACTED_TEXT in log_output
     assert "'user_id': 1" not in log_output
+
+
+def test_a_signed_in_journal_names_nobody_in_the_log() -> None:
+    import backend.logging_config as logging_config
+
+    fields = ("subject", "sub", "account_id", "entry_id", "change_id", "token")
+
+    sanitized = logging_config.scrub_sensitive_data(dict.fromkeys(fields, "private"))
+
+    assert sanitized == dict.fromkeys(fields, logging_config.REDACTED_TEXT)

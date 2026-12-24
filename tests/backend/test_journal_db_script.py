@@ -6,23 +6,27 @@ a local socket, so nothing here touches a network or a shared database.
 
 from __future__ import annotations
 
-import os
-import shutil
 import stat
 import subprocess
-import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
 import pytest
+from local_postgres import (
+    OWNER,
+    PASSWORD,
+    PG_BIN,
+    LocalPostgres,
+    address,
+    clean_env,
+    local_postgres,
+    needs_postgres,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = PROJECT_ROOT / "scripts" / "journal-db.sh"
-OWNER = "journal_owner_role"
-# Characters that an address has to escape.
-PASSWORD = "/".join(["made", "up", "for: this test"])
 
 SCHEMA = """
 CREATE TABLE "my layer" (id integer PRIMARY KEY);
@@ -47,85 +51,10 @@ INSERT INTO journal (created_at, user_id, curriculum_id) VALUES
 """
 
 
-def _find_postgres() -> Path | None:
-    """Return the folder that holds ``initdb``, on PATH or where Debian puts it."""
-
-    found = shutil.which("initdb")
-    if found:
-        return Path(found).parent
-    installed = Path("/usr/lib/postgresql").glob("*/bin/initdb")
-    versions = {
-        int(path.parts[4]): path.parent for path in installed if path.parts[4].isdigit()
-    }
-    return versions[max(versions)] if versions else None
-
-
-PG_BIN = _find_postgres()
-
-needs_postgres = pytest.mark.skipif(
-    PG_BIN is None or os.geteuid() == 0,
-    reason="needs Postgres's initdb, and a user other than root to run it",
-)
-
-
-@dataclass
-class Source:
-    """The database under test, and the script's way to reach it."""
-
-    socket_dir: Path
-    bin_dir: Path
-
-    @property
-    def url(self) -> str:
-        password = quote(PASSWORD, safe="")
-        host = quote(str(self.socket_dir), safe="")
-        return _address(OWNER, password, f"{host}/app")
-
-    def sql(self, statement: str) -> str:
-        return _run(
-            [
-                str(self.bin_dir / "psql"),
-                "--no-psqlrc",
-                "--quiet",
-                "--tuples-only",
-                "--no-align",
-                "--set=ON_ERROR_STOP=1",
-                f"--host={self.socket_dir}",
-                f"--username={OWNER}",
-                "--dbname=app",
-                f"--command={statement}",
-            ],
-            {"PGPASSWORD": PASSWORD},
-        ).stdout
-
-    def script(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return _script(*args, url=self.url, **env)
-
-
-def _address(user: str, password: str, rest: str) -> str:
-    return f"postgresql://{user}:{password}@{rest}"
-
-
-def _clean_env() -> dict[str, str]:
-    """The environment without settings meant for some other database."""
-
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if key != "DATABASE_URL" and not key.startswith("PG")
-    }
-
-
-def _run(command: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        command, env=_clean_env() | env, capture_output=True, text=True, check=True
-    )
-
-
 def _script(
     *args: str, url: str | None, **extra: str
 ) -> subprocess.CompletedProcess[str]:
-    env = _clean_env()
+    env = clean_env()
     if url is not None:
         env["DATABASE_URL"] = url
     if PG_BIN is not None:
@@ -136,60 +65,25 @@ def _script(
     )
 
 
+@dataclass
+class Source(LocalPostgres):
+    """The database under test, and the script's way to reach it."""
+
+    def script(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return _script(*args, url=self.url, **env)
+
+
 @pytest.fixture(scope="module")
 def server() -> Iterator[Source]:
-    """Start a password-protected Postgres for the module, then remove it."""
-
-    assert PG_BIN is not None
-    # A short path: a socket's full name has to stay under about 100 characters.
-    folder = Path(tempfile.mkdtemp(prefix="jdbt.", dir="/tmp"))
-    data = folder / "data"
-    password_file = folder / "password"
-    password_file.write_text(PASSWORD)
-    options = f"-c listen_addresses='' -c unix_socket_directories='{folder}'"
-    try:
-        _run(
-            [
-                str(PG_BIN / "initdb"),
-                f"--pgdata={data}",
-                f"--username={OWNER}",
-                "--auth=scram-sha-256",
-                f"--pwfile={password_file}",
-                "--encoding=UTF8",
-                "--locale=C",
-                "--no-sync",
-            ],
-            {},
-        )
-        control = [str(PG_BIN / "pg_ctl"), "-D", str(data), "-w"]
-        log = str(folder / "log")
-        # pg_ctl hands its own output to the server, so a pipe would never close.
-        subprocess.run(
-            [*control, "-l", log, "-o", options, "start"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=True,
-        )
-        try:
-            yield Source(folder, PG_BIN)
-        finally:
-            subprocess.run([*control, "-m", "immediate", "stop"], check=True)
-    finally:
-        shutil.rmtree(folder)
+    with local_postgres() as running:
+        yield Source(running.socket_dir, running.bin_dir)
 
 
 @pytest.fixture
 def source(server: Source) -> Source:
     """Give each test a database with the same rows in it."""
 
-    admin = [
-        f"--host={server.socket_dir}",
-        f"--username={OWNER}",
-        "--maintenance-db=postgres",
-    ]
-    env = {"PGPASSWORD": PASSWORD}
-    _run([str(server.bin_dir / "dropdb"), *admin, "--if-exists", "app"], env)
-    _run([str(server.bin_dir / "createdb"), *admin, "app"], env)
+    server.empty()
     server.sql(SCHEMA)
     return server
 
@@ -418,10 +312,10 @@ def test_a_wrong_password_is_reported_without_the_address(
     [
         (None, "DATABASE_URL is not set"),
         ("sqlite:///./app.db", "not a Postgres address"),
-        (_address("u", "hidden", "host/db?surprise=1"), "option this script"),
-        (_address("u", "hidden", "host:port/db"), "not a valid address"),
-        (_address("u", "hidden", "host/db?sslmode=prefer"), "encrypted connection"),
-        (_address("u", "hidden", "host"), "must name a host and a database"),
+        (address("u", "hidden", "host/db?surprise=1"), "option this script"),
+        (address("u", "hidden", "host:port/db"), "not a valid address"),
+        (address("u", "hidden", "host/db?sslmode=prefer"), "encrypted connection"),
+        (address("u", "hidden", "host"), "must name a host and a database"),
     ],
 )
 def test_a_bad_address_is_refused_without_repeating_it(
@@ -438,7 +332,7 @@ def test_a_bad_address_is_refused_without_repeating_it(
     "args", [(), ("backup",), ("verify", "-x"), ("count", "x"), ("restore", "f")]
 )
 def test_wrong_usage_is_refused(args: tuple[str, ...]) -> None:
-    result = _script(*args, url=_address("u", "hidden", "host/db"))
+    result = _script(*args, url=address("u", "hidden", "host/db"))
 
     assert result.returncode == 2
     assert "Usage" in result.stderr

@@ -7,8 +7,11 @@ from collections.abc import Iterator
 from typing import Any
 
 from sqlalchemy import event, inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, ExceptionContext
 from sqlmodel import Session, SQLModel, create_engine
+
+from .journal.settings import journal_is_on
+from .journal.store import create_journal_tables
 
 _DATABASE_URL_ENV = "DATABASE_URL"
 _SQLITE_PREFIXES = ("sqlite:///", "sqlite:////")
@@ -37,11 +40,24 @@ def _normalize_database_url(url: str) -> str:
     return url
 
 
+def _drop_error_detail(context: ExceptionContext) -> None:
+    """Keep only the first line of an error, which names no values."""
+
+    for error in (context.original_exception, context.sqlalchemy_exception):
+        if error is not None and error.args:
+            error.args = (str(error.args[0]).partition("\n")[0], *error.args[1:])
+
+
 def _create_engine(url: str) -> Engine:
     connect_args: dict[str, object] = {}
     if _is_sqlite(url):
         connect_args["check_same_thread"] = False
-    engine = create_engine(url, connect_args=connect_args, echo=False)
+    # A failed statement's error text would otherwise quote the row it held:
+    # SQLAlchemy adds the parameters, and Postgres a line of detail.
+    engine = create_engine(
+        url, connect_args=connect_args, echo=False, hide_parameters=True
+    )
+    event.listen(engine, "handle_error", _drop_error_detail)
     if _is_sqlite(url):
 
         @event.listens_for(engine, "connect")
@@ -84,10 +100,15 @@ def get_session() -> Iterator[Session]:
 
 
 def create_db_and_tables() -> None:
-    """Create missing tables, and add columns that an older database lacks."""
+    """Create missing tables, and add columns that an older database lacks.
+
+    The signed-in journal's tables are created only when that journal is on.
+    """
 
     SQLModel.metadata.create_all(engine)
     add_strategy_retired_column(engine)
+    if journal_is_on():
+        create_journal_tables(engine)
 
 
 def add_strategy_retired_column(engine: Engine) -> None:
