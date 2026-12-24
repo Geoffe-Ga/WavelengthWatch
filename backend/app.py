@@ -6,11 +6,12 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Session
 
 from . import database
+from .access import require_public_route
 from .logging_config import configure_logging
 from .routers import analytics, catalog, curriculum, journal, layer, phase, strategy
 from .tools.seed_data import seed_database
@@ -81,7 +82,10 @@ def create_application() -> FastAPI:
         allow_headers=["*"],
     )
 
-    api_router = APIRouter(prefix=API_V1_PREFIX)
+    application.state.api_prefix = API_V1_PREFIX
+    api_router = APIRouter(
+        prefix=API_V1_PREFIX, dependencies=[Depends(require_public_route)]
+    )
     api_router.include_router(analytics.router)
     api_router.include_router(catalog.router)
     api_router.include_router(layer.router)
