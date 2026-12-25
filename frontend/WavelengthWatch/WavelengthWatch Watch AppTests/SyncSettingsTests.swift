@@ -160,6 +160,19 @@ struct SyncSettingsTests {
   }
 }
 
+// MARK: - SyncSettingsView Tests
+
+@MainActor
+struct SyncSettingsViewTests {
+  /// It once named a device ID and anonymized statistics, and there are neither.
+  @Test func saysOnlyWhatIsSent() {
+    #expect(
+      SyncSettingsView.whoseEntries
+        == "Entries are sent with a random number made by this app, not your name or Apple ID."
+    )
+  }
+}
+
 // MARK: - SyncSettingsViewModel Tests
 
 @MainActor

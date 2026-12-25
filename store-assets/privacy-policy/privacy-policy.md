@@ -98,9 +98,8 @@ jurisdictions:
 
 Regardless of where you live, you may:
 
-- **Access** — Export journal data by turning cloud sync on and querying the
-  `/api/v1/journal` endpoint for your pseudo-user UUID. (A first-party
-  export UI is planned for v1.1.)
+- **Access** — The app can't export your entries yet. A first-party export
+  UI is planned for v1.1.
 - **Correct** — Re-log or delete individual entries inside the app.
 - **Delete** — Tap **Settings → Delete All Entries** to remove all on-device
   data. To delete cloud-synced entries, turn cloud sync off and email
