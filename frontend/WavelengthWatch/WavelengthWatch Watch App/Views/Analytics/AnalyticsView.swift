@@ -127,7 +127,9 @@ struct AnalyticsView: View {
         emptyStateView
       } else {
         checkInActivitySection(overview: overview)
-        emotionalHealthSection(overview: overview)
+        if overview.hasFeelings {
+          emotionalHealthSection(overview: overview)
+        }
 
         if let layerId = overview.dominantLayerId,
            let phaseId = overview.dominantPhaseId

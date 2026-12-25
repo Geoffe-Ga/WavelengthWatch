@@ -36,6 +36,10 @@ struct AnalyticsOverview: Codable, Equatable {
   /// Percentage of entries with secondary emotions (0.0-1.0, multiply by 100 for display)
   let secondaryEmotionsPct: Double
 
+  /// False when only strategies were logged. A ratio of feelings means
+  /// nothing then.
+  var hasFeelings: Bool { uniqueEmotions > 0 }
+
   enum CodingKeys: String, CodingKey {
     case totalEntries = "total_entries"
     case currentStreak = "current_streak"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -14,13 +14,13 @@ from sqlmodel import Session, col, select
 from ..models import Curriculum, Strategy
 from .models import ChangeSource, JournalAccount
 from .schemas import (
-    EARLIEST,
     OFFSETS,
     ChangeIn,
     PutIn,
     Reason,
     Rejected,
     change_reader,
+    is_plausible,
 )
 from .store import (
     EntryRecord,
@@ -137,7 +137,7 @@ def _unreadable(change: ChangeIn, catalog: _Catalog, now: datetime) -> Reason | 
     if not isinstance(change, PutIn):
         return None
     offset = change.utc_offset_minutes
-    if not EARLIEST <= change.created_at <= now + timedelta(days=1):
+    if not is_plausible(change.created_at, now):
         return Reason.BAD_DATE
     if offset is not None and offset not in OFFSETS:
         return Reason.BAD_OFFSET

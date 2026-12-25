@@ -33,8 +33,7 @@ struct LogConfirmationTests {
       alertTitle: "Log Strategy",
       message: "Would you like to log \"Deep Breathing\"?",
       action: .strategy(
-        strategy: CatalogStrategyModel(id: 1, strategy: "Deep Breathing", color: "Blue"),
-        curriculumID: 10
+        strategy: CatalogStrategyModel(id: 1, strategy: "Deep Breathing", color: "Blue")
       )
     )
 
@@ -110,34 +109,24 @@ struct LogConfirmationTests {
     flow.promptForStrategy()
     let handler = LogConfirmationHandler(flowCoordinator: flow, viewModel: viewModel)
 
-    await handler.perform(.strategy(strategy: strategy, curriculumID: nil))
+    await handler.perform(.strategy(strategy: strategy))
 
     #expect(flow.currentStep == .confirmingStrategy)
     #expect(flow.selections.strategy == strategy)
     #expect(journalClient.submissions.isEmpty)
   }
 
-  @Test("strategy action with a curriculum id logs directly when not selecting")
-  func handler_strategy_withCurriculumID_logs() async {
+  @Test("strategy action logs directly when not selecting, and starts no flow")
+  func handler_strategy_logs() async {
     let (viewModel, flow, journalClient, catalog) = await setup()
     let strategy = catalog.layers[0].phases[0].strategies[0]
-    let curriculumID = catalog.layers[1].phases[0].medicinal[0].id
     let handler = LogConfirmationHandler(flowCoordinator: flow, viewModel: viewModel)
 
-    await handler.perform(.strategy(strategy: strategy, curriculumID: curriculumID))
+    await handler.perform(.strategy(strategy: strategy))
 
     #expect(journalClient.submissions.count == 1)
-  }
-
-  @Test("strategy action without a curriculum id and not selecting is a no-op")
-  func handler_strategy_noCurriculumID_isNoOp() async {
-    let (viewModel, flow, journalClient, catalog) = await setup()
-    let strategy = catalog.layers[0].phases[0].strategies[0]
-    let handler = LogConfirmationHandler(flowCoordinator: flow, viewModel: viewModel)
-
-    await handler.perform(.strategy(strategy: strategy, curriculumID: nil))
-
-    #expect(journalClient.submissions.isEmpty)
+    #expect(journalClient.submissions.first?.0 == nil)
+    #expect(journalClient.submissions.first?.2 == strategy.id)
     #expect(flow.currentStep == .idle)
   }
 }

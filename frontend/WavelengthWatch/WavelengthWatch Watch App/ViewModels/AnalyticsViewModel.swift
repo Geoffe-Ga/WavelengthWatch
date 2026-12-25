@@ -57,7 +57,7 @@ final class AnalyticsViewModel: ObservableObject {
   func loadAnalytics() async {
     state = .loading
 
-    if syncSettings.cloudSyncEnabled {
+    if syncSettings.cloudSyncEnabled, journalRepository?.hasEntryWithoutFeeling() != true {
       await loadWithBackendFallback()
     } else {
       await loadFromLocalOnly()

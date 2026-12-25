@@ -131,6 +131,8 @@ struct ContentViewDependencies {
       journalStorageFailureReason: journalStorageFailureReason,
       journalUpgradeFailureReason: (journalRepository as? JournalRepository)?.upgradeFailureReason
     )
+    customStrategyStore.didChange = { [weak journalSync] in journalSync?.syncSoon(isAsked: true) }
+    journalSync?.strategiesDidChange = { [weak viewModel] in viewModel?.reloadOwnStrategies() }
     let flowCoordinator = FlowCoordinator(contentViewModel: viewModel)
     let syncSettingsViewModel = SyncSettingsViewModel(syncSettings: syncSettings)
     let navigationViewModel = NavigationViewModel(

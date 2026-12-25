@@ -23,7 +23,7 @@ A, B, C = (str(UUID(int=number)) for number in (1, 2, 3))
 
 def clear(running: TestClient, journal_settings: JournalSettings) -> None:
     with Session(database.engine) as session:
-        for table in ("journal_change", "journal_account"):
+        for table in ("journal_own_strategy", "journal_change", "journal_account"):
             session.connection().exec_driver_sql(f"DELETE FROM {table}")
         session.commit()
     running.app.state.journal_gate = SignInService().gate(journal_settings)

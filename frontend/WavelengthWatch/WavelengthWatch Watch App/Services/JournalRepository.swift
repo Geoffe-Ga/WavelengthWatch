@@ -30,6 +30,14 @@ protocol JournalRepositoryProtocol {
   func count() throws -> Int
 }
 
+extension JournalRepositoryProtocol {
+  /// Whether there is an entry that the old upload leaves out, so that its
+  /// server's figures fall short.
+  func hasEntryWithoutFeeling() -> Bool {
+    (try? fetchPendingSync().contains { $0.curriculumID == nil }) ?? false
+  }
+}
+
 /// Repository for managing local journal entry storage.
 ///
 /// This class provides a high-level interface for journal entry CRUD operations,

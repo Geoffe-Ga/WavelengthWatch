@@ -13,28 +13,6 @@ struct StrategyListView: View {
     viewModel.strategyPhases.first { $0.id == phase.id }?.strategies ?? phase.strategies
   }
 
-  /// For strategies-only phases, find a curriculum ID from any available layer/phase
-  private var fallbackCurriculumID: Int? {
-    // First try the current phase
-    if let id = phase.medicinal.first?.id ?? phase.toxic.first?.id {
-      return id
-    }
-
-    // For strategies-only layers (layer 0), find any curriculum entry from other layers
-    // This allows logging strategies against the first available curriculum entry
-    for layer in viewModel.layers {
-      if layer.id != 0 { // Skip the strategies layer itself
-        for layerPhase in layer.phases {
-          if let id = layerPhase.medicinal.first?.id ?? layerPhase.toxic.first?.id {
-            return id
-          }
-        }
-      }
-    }
-
-    return nil
-  }
-
   var body: some View {
     ScrollView {
       VStack(spacing: 4) {
@@ -99,29 +77,23 @@ struct StrategyListView: View {
           .fill(color.opacity(0.1))
       )
       .onTapGesture {
-        if fallbackCurriculumID != nil {
-          presentationCoordinator.request(logRequest(for: item))
-        }
+        presentationCoordinator.request(logRequest(for: item))
       }
 
-      if fallbackCurriculumID != nil {
-        MysticalJournalIcon(color: color)
-          .padding(.top, 8)
-          .padding(.trailing, 12)
-          .onTapGesture {
-            presentationCoordinator.request(logRequest(for: item))
-          }
-      }
+      MysticalJournalIcon(color: color)
+        .padding(.top, 8)
+        .padding(.trailing, 12)
+        .onTapGesture {
+          presentationCoordinator.request(logRequest(for: item))
+        }
     }
     // Tapped via onTapGesture; expose each row as one labeled VoiceOver
-    // element. Only advertise the button trait / action when a tap
-    // would log something, so VoiceOver never announces a dead button.
+    // element.
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(isOwn ? "Your strategy" : "Strategy"): \(item.strategy)")
-    .accessibilityAddTraits(fallbackCurriculumID != nil ? .isButton : [])
-    .accessibilityHint(fallbackCurriculumID != nil ? "Logs this strategy" : "")
+    .accessibilityAddTraits(.isButton)
+    .accessibilityHint("Logs this strategy")
     .accessibilityAction {
-      guard fallbackCurriculumID != nil else { return }
       presentationCoordinator.request(logRequest(for: item))
     }
   }
@@ -129,11 +101,11 @@ struct StrategyListView: View {
   /// The confirmation request for a tapped strategy row; the root host
   /// renders it and `LogConfirmationHandler` performs the same branching
   /// the view's former `handleLogAction` did.
-  private func logRequest(for strategy: CatalogStrategyModel) -> PresentationCoordinator.ActivePresentation {
+  func logRequest(for strategy: CatalogStrategyModel) -> PresentationCoordinator.ActivePresentation {
     .logConfirmation(LogConfirmationRequest(
       alertTitle: "Log Strategy",
       message: "Would you like to log \"\(strategy.strategy)\"?",
-      action: .strategy(strategy: strategy, curriculumID: fallbackCurriculumID)
+      action: .strategy(strategy: strategy)
     ))
   }
 }

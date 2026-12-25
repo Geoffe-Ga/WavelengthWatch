@@ -52,6 +52,8 @@ ALL_SUITES=(
   "JournalUpgradeTests"
   "JournalSyncTests"
   "JournalSyncTransportTests"
+  "OwnStrategySyncTests"
+  "StrategyAloneTests"
   "AccountDataTests"
   "HistoryParityTests"
   "DeviceCodeSignInTests"

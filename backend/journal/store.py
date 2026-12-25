@@ -27,6 +27,7 @@ from .models import (
     JournalAccount,
     JournalChange,
     JournalTable,
+    OwnStrategy,
 )
 
 
@@ -353,9 +354,8 @@ def erase_account(session: Session, account_id: UUID) -> None:
     held = select(JournalAccount.id).where(JournalAccount.id == account_id)
     session.exec(held.with_for_update()).first()
     connection = session.connection()
-    connection.execute(
-        delete(JournalChange).where(col(JournalChange.account_id) == account_id)
-    )
+    for table in (JournalChange, OwnStrategy):
+        connection.execute(delete(table).where(col(table.account_id) == account_id))
     connection.execute(
         delete(JournalAccount).where(col(JournalAccount.id) == account_id)
     )

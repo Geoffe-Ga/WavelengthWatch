@@ -3,8 +3,8 @@ import Foundation
 /// A self-care strategy that belongs to the person wearing the watch.
 ///
 /// It sits beside the built-in ones wherever strategies are chosen, logged or
-/// counted. The words can be personal, so they stay on the watch: cloud sync
-/// has no sign-in yet, and must not carry them until it does.
+/// counted. The words can be personal, so they leave the watch only for the
+/// account someone signed in to, and are never logged.
 struct CustomStrategy: Identifiable, Equatable {
   /// Negative for one the user typed in, so it can never collide with a catalog
   /// strategy. Positive for one that used to be built in (see
@@ -12,7 +12,7 @@ struct CustomStrategy: Identifiable, Equatable {
   /// entries that already point at it.
   let id: Int
   /// Unique across devices, which `id` is not: two watches both start at -1.
-  /// Nothing reads it yet; it is what a synced copy will be matched by.
+  /// Sync matches them by this.
   let uuid: UUID
   var name: String
   /// Stage color name, matching `CatalogStrategyModel.color`.
