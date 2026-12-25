@@ -65,37 +65,14 @@ struct CurriculumCardTests {
   @Test("StrategyCard stores its strategy")
   func strategyCard_storesStrategy() {
     let strategy = CatalogStrategyModel(id: 5, strategy: "Cold Shower", color: "Beige")
-    let phase = CatalogPhaseModel(id: 1, name: "Rising", medicinal: [], toxic: [], strategies: [strategy])
-    let card = StrategyCard(strategy: strategy, color: .brown, phase: phase)
+    let card = StrategyCard(strategy: strategy, color: .brown)
 
     #expect(card.strategy.strategy == "Cold Shower")
     #expect(card.strategy.color == "Beige")
   }
 
-  @Test("StrategyCard stores its phase, including curriculum entries")
-  func strategyCard_storesPhaseWithCurriculum() {
-    // A populated phase is the path where the journal icon is shown
-    // (private `primaryID` resolves non-nil); behavioral coverage of that
-    // visibility needs a UI-testing layer, so this asserts the stored data.
-    let strategy = CatalogStrategyModel(id: 5, strategy: "Cold Shower", color: "Beige")
-    let phase = CatalogPhaseModel(
-      id: 1,
-      name: "Rising",
-      medicinal: [makeMockMedicinalEntry(id: 10, expression: "Commitment")],
-      toxic: [],
-      strategies: [strategy]
-    )
-    let card = StrategyCard(strategy: strategy, color: .brown, phase: phase)
-
-    #expect(card.phase.name == "Rising")
-    #expect(card.phase.medicinal.first?.id == 10)
-  }
-
   // MARK: - StrategyListView
 
-  /// `fallbackCurriculumID` is private and depends on @EnvironmentObject
-  /// viewModel.layers, so behavioral coverage requires integration tests; this
-  /// asserts the data the list is initialized with.
   @Test("StrategyListView stores phase and exposes its strategies")
   func strategyListView_storesPhase() {
     let strategies = [

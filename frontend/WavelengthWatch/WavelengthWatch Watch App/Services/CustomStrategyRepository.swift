@@ -139,7 +139,7 @@ extension JournalDatabase {
     sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
   }
 
-  private func withStatement(_ sql: String, _ body: (OpaquePointer?) throws -> Void) throws {
+  func withStatement(_ sql: String, _ body: (OpaquePointer?) throws -> Void) throws {
     guard let db else { throw JournalDatabaseError.databaseNotOpen }
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {

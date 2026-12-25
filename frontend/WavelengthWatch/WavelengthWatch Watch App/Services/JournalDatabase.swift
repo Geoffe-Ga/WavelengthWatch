@@ -75,6 +75,9 @@ final class JournalDatabase {
   /// kept with its time, and a removed one is never deleted.
   var strategyClock: (() -> Date)?
 
+  /// What stands for no feeling: tables made before version 3 can't hold NULL.
+  private(set) var noFeeling: Int?
+
   /// Path to the database file.
   let databasePath: String
 
@@ -140,6 +143,9 @@ final class JournalDatabase {
     // IF NOT EXISTS` is a no-op on the pre-existing old table and the column
     // isn't there yet. That threw, forcing the in-memory fallback (#451).
     try createIndexes()
+    try withStatement(
+      "SELECT 1 FROM pragma_table_info('journal_entry') WHERE name = 'curriculum_id' AND \"notnull\" = 1"
+    ) { noFeeling = sqlite3_step($0) == SQLITE_ROW ? 0 : nil }
   }
 
   /// Closes the database connection.
@@ -573,7 +579,7 @@ final class JournalDatabase {
     }
     sqlite3_bind_double(statement, 3, entry.createdAt.timeIntervalSince1970)
     sqlite3_bind_int64(statement, 4, Int64(entry.userID))
-    if let curriculumID = entry.curriculumID {
+    if let curriculumID = entry.curriculumID ?? noFeeling {
       sqlite3_bind_int64(statement, 5, Int64(curriculumID))
     } else {
       sqlite3_bind_null(statement, 5)
@@ -908,8 +914,8 @@ final class JournalDatabase {
     let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(statement, Int32(createdAtCol)))
     let userID = Int(sqlite3_column_int64(statement, Int32(userIdCol)))
 
-    // curriculum_id is now optional (can be NULL for REST entries). Tables from
-    // before v3 can't hold NULL there, so sync writes 0, which no feeling has.
+    // curriculum_id can be NULL, for a strategy logged on its own. Tables from
+    // before v3 can't hold NULL there, so they get 0, which no feeling has.
     let storedCurriculumID = Int(sqlite3_column_int64(statement, Int32(curriculumIdCol)))
     let curriculumID = storedCurriculumID == 0 ? nil : storedCurriculumID
 

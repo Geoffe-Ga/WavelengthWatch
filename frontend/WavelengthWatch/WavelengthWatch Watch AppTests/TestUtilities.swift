@@ -150,7 +150,7 @@ final class CatalogRepositoryMock: CatalogRepositoryProtocol {
 final class JournalClientMock: JournalClientProtocol {
   struct ErrorStub: Error {}
 
-  var submissions: [(Int, Int?, Int?)] = []
+  var submissions: [(Int?, Int?, Int?)] = []
   var submittedInitiatedBy: InitiatedBy?
   var shouldFail = false
   /// When true, submit() throws `JournalError.queuedForRetry` to simulate
@@ -158,7 +158,7 @@ final class JournalClientMock: JournalClientProtocol {
   var shouldQueue = false
 
   func submit(
-    curriculumID: Int,
+    curriculumID: Int?,
     secondaryCurriculumID: Int?,
     strategyID: Int?,
     initiatedBy: InitiatedBy

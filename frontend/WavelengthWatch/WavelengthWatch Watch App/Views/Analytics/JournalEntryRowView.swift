@@ -35,12 +35,12 @@ struct JournalEntryRowView: View {
     .padding(.vertical, 2)
   }
 
-  private var expression: String? {
+  var expression: String? {
     guard let cid = entry.curriculumID else { return nil }
     return expressionById[cid]
   }
 
-  private var strategyName: String? {
+  var strategyName: String? {
     guard let sid = entry.strategyID else { return nil }
     return strategyNameById[sid]
   }

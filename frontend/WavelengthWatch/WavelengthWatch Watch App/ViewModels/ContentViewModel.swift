@@ -149,7 +149,7 @@ final class ContentViewModel: ObservableObject {
 
   @MainActor
   func journal(
-    curriculumID: Int,
+    curriculumID: Int?,
     secondaryCurriculumID: Int? = nil,
     strategyID: Int? = nil,
     initiatedBy: InitiatedBy? = nil
@@ -177,7 +177,7 @@ final class ContentViewModel: ObservableObject {
   /// allowing callers to handle errors explicitly (e.g., preserve state for retry).
   @MainActor
   func journalThrowing(
-    curriculumID: Int,
+    curriculumID: Int?,
     secondaryCurriculumID: Int? = nil,
     strategyID: Int? = nil,
     initiatedBy: InitiatedBy? = nil

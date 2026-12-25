@@ -39,7 +39,7 @@ struct LocalJournalEntry: Codable, Identifiable, Equatable {
   /// Pseudo-unique user identifier derived from device.
   let userID: Int
 
-  /// Primary emotion curriculum ID (optional for REST entries).
+  /// Primary emotion curriculum ID (nil for a strategy logged on its own).
   let curriculumID: Int?
 
   /// Secondary emotion curriculum ID (optional).
@@ -79,7 +79,7 @@ struct LocalJournalEntry: Codable, Identifiable, Equatable {
   ///   - id: Local UUID (defaults to new UUID)
   ///   - createdAt: Entry creation timestamp
   ///   - userID: Pseudo-unique user identifier
-  ///   - curriculumID: Primary emotion curriculum ID (nil for REST entries)
+  ///   - curriculumID: Primary emotion curriculum ID (nil for a strategy logged on its own)
   ///   - secondaryCurriculumID: Optional secondary emotion
   ///   - strategyID: Optional self-care strategy
   ///   - initiatedBy: Entry initiation source

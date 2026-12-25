@@ -69,7 +69,7 @@ final class TemporalPatternsViewModel: ObservableObject {
   func loadTemporalPatterns(startDate: Date, endDate: Date) async {
     state = .loading
 
-    if syncSettings.cloudSyncEnabled {
+    if syncSettings.cloudSyncEnabled, journalRepository?.hasEntryWithoutFeeling() != true {
       await loadWithBackendFallback(startDate: startDate, endDate: endDate)
     } else {
       await loadFromLocalOnly(startDate: startDate, endDate: endDate)

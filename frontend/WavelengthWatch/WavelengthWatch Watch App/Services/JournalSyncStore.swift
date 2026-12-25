@@ -18,8 +18,6 @@ struct JournalSyncStore {
     .map { String(repeating: "[0-9A-Fa-f]", count: Int($0)!) }.joined(separator: "-") + "'"
 
   let database: JournalDatabase
-  /// What stands for no feeling: tables made before version 3 can't hold NULL.
-  private var noFeeling: Int?
 
   /// - Parameter now: also tells when someone's own strategy changes from here on.
   /// - Throws: when the journal couldn't be prepared for sync.
@@ -52,10 +50,6 @@ struct JournalSyncStore {
       INSERT OR IGNORE INTO sync_state (id) VALUES (1);
       CREATE INDEX IF NOT EXISTS idx_pending_change_entry ON pending_change(entry_id);
     """)
-    let isRequired = try rows(
-      "SELECT 1 FROM pragma_table_info('journal_entry') WHERE name = 'curriculum_id' AND \"notnull\" = 1"
-    ) { _ in true }
-    self.noFeeling = isRequired.isEmpty ? nil : 0
     try prepareStrategies(now: now())
     database.strategyClock = now
   }
@@ -343,7 +337,7 @@ struct JournalSyncStore {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'emotion', 'synced', ?, ?)
       ON CONFLICT (id) DO NOTHING
     """, [
-      id, .real(createdAt.timeIntervalSince1970), .int(userID), .int(change.curriculumID ?? noFeeling),
+      id, .real(createdAt.timeIntervalSince1970), .int(userID), .int(change.curriculumID ?? database.noFeeling),
       .int(change.secondaryCurriculumID), .int(strategyID),
       .text((change.initiatedBy ?? .self_initiated).rawValue),
       .int(change.utcOffsetMinutes), .text(change.source ?? "server"),
@@ -365,7 +359,7 @@ struct JournalSyncStore {
       WHERE id = ?1 AND deleted_at IS NULL
         AND id NOT IN (SELECT entry_id FROM pending_change)
     """, [
-      id, .real(createdAt.timeIntervalSince1970), .int(change.curriculumID ?? noFeeling),
+      id, .real(createdAt.timeIntervalSince1970), .int(change.curriculumID ?? database.noFeeling),
       .int(change.secondaryCurriculumID), .int(strategyID),
       .text(change.initiatedBy?.rawValue), .int(change.utcOffsetMinutes),
       .text(change.ownStrategyID?.uuidString), .int(hasCorrected ? 1 : 0),
