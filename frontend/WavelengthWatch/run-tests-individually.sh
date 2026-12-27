@@ -59,6 +59,7 @@ ALL_SUITES=(
   "DeviceCodeSignInTests"
   "KeychainStoreTests"
   "AccountViewModelTests"
+  "TipTests"
   "QRCodeTests"
   "CustomStrategyRepositoryTests"
   "CustomStrategyStoreTests"

@@ -58,7 +58,6 @@ store-assets/
   for submission).
 - App preview video.
 - Localizations beyond English (U.S.).
-- In-app purchase copy.
 - Self-service data export UI (Epic #244).
 
 ## Change management
