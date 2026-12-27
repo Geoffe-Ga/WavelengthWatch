@@ -61,6 +61,10 @@ struct MenuView: View {
         oldSync
       }
 
+      NavigationLink(destination: TipView()) {
+        Label("Leave a Tip", systemImage: "heart")
+      }
+
       NavigationLink(destination: ConceptExplainerView()) {
         Label("About Archetypal Wavelength", systemImage: "book")
       }

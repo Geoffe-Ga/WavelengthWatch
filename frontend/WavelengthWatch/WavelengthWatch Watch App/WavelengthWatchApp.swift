@@ -39,6 +39,7 @@ struct WavelengthWatch_Watch_AppApp: App {
   /// `ContentViewDependencies`.
   @StateObject private var accountViewModel: AccountViewModel
   @StateObject private var presentationCoordinator = PresentationCoordinator()
+  @StateObject private var tipViewModel = TipViewModel(store: AppStoreTips())
 
   @Environment(\.scenePhase) private var scenePhase
 
@@ -106,6 +107,8 @@ struct WavelengthWatch_Watch_AppApp: App {
       .environmentObject(accountViewModel)
       .environmentObject(notificationDelegate)
       .environmentObject(presentationCoordinator)
+      .environmentObject(tipViewModel)
+      .task { await tipViewModel.listen() }
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { accountViewModel.journalSync?.syncSoon() }

@@ -101,7 +101,7 @@ WHO IT'S FOR
   product.
 
 WHAT YOU WON'T FIND
-- No ads. No in-app purchases at launch. No account required.
+- No ads. No account required. The app is free, and optional tips unlock nothing.
 - No health data read from HealthKit without an explicit future opt-in.
 - No background location, no contacts access, no microphone.
 
@@ -271,8 +271,16 @@ issues rather than blocking v1.0 on additional language coverage.
 
 ## 12. In-App Purchases
 
-None at launch. If monetization is added in a future release, update this
-file and disclose in the App Privacy details.
+Three optional tips, all consumable. They unlock nothing.
+
+| Product ID | Name | Price (US) |
+|---|---|---|
+| `guru.aptitude.WavelengthWatch.tip.small` | Small tip | $1.99 |
+| `guru.aptitude.WavelengthWatch.tip.medium` | Kind tip | $4.99 |
+| `guru.aptitude.WavelengthWatch.tip.large` | Generous tip | $9.99 |
+
+Apple handles the payment, and the app sends nothing about tips to the server,
+so the App Privacy answers stay as they are.
 
 ---
 

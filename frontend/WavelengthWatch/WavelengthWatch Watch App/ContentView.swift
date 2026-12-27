@@ -32,5 +32,6 @@ struct ContentView: View {
   .environmentObject(deps.syncService)
   .environmentObject(deps.navigationViewModel)
   .environmentObject(deps.accountViewModel)
+  .environmentObject(TipViewModel(store: AppStoreTips()))
   .environmentObject(NotificationDelegate())
 }
