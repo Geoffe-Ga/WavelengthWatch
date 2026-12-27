@@ -26,6 +26,18 @@ struct TipTests {
     }
   }
 
+  /// Answers differently from one tip to the next.
+  private final class ChangingStore: TipStore, @unchecked Sendable {
+    @MainActor var outcome = TipOutcome.finished
+
+    func tips() async throws -> [Tip] { [small, kind] }
+
+    @MainActor
+    func leave(_: Tip) async throws -> TipOutcome { outcome }
+
+    func lateTips() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+  }
+
   /// Someone taps a second tip while the first is being bought.
   private final class ImpatientStore: TipStore, @unchecked Sendable {
     @MainActor weak var viewModel: TipViewModel?
@@ -78,7 +90,8 @@ struct TipTests {
     (Result<TipOutcome, TipError>.success(.finished), TipViewModel.Notice?.some(.thanks)),
     (.success(.waitingForApproval), .waitingForApproval),
     (.success(.cancelled), nil),
-    (.failure(.notVerified), .failed),
+    (.failure(.notOnSale), .notCharged),
+    (.failure(.notVerified), .unconfirmed),
   ])
   func leaves(outcome: Result<TipOutcome, TipError>, expected: TipViewModel.Notice?) async {
     let viewModel = TipViewModel(store: FakeStore(outcome: outcome))
@@ -89,6 +102,24 @@ struct TipTests {
     #expect(viewModel.notice == expected)
     #expect(viewModel.buying == nil)
     #expect(viewModel.tips.count == 2)
+  }
+
+  @Test("never says to simply try again when the tip may be paid")
+  func warnsWhenUnconfirmed() {
+    #expect(TipView.message(for: .unconfirmed).contains("purchase history"))
+  }
+
+  @Test("cancelling a second tip leaves the first one waiting")
+  func keepsWaiting() async {
+    let store = ChangingStore()
+    let viewModel = TipViewModel(store: store)
+
+    store.outcome = .waitingForApproval
+    await viewModel.leave(small)
+    store.outcome = .cancelled
+    await viewModel.leave(kind)
+
+    #expect(viewModel.notice == .waitingForApproval)
   }
 
   @Test("buys one at a time")
@@ -113,6 +144,14 @@ struct TipTests {
 
     await viewModel.listen()
 
+    #expect(viewModel.notice == .thanks)
+  }
+
+  @Test("keeps the thanks when Apple can't be reached")
+  func thanksOutlastsAFailedLoad() async {
+    let viewModel = TipViewModel(store: FakeStore(onSale: .failure(.notOnSale), lateCount: 1))
+    await viewModel.listen()
+    await viewModel.load()
     #expect(viewModel.notice == .thanks)
   }
 

@@ -54,8 +54,10 @@ struct TipView: View {
       "Thank you. It means a lot."
     case .waitingForApproval:
       "Your tip is waiting for approval."
-    case .failed:
+    case .notCharged:
       "Your tip didn't go through. You can try again."
+    case .unconfirmed:
+      "Apple couldn't confirm your tip. Check your purchase history before you try again."
     case .unavailable:
       "Tips aren't available right now. Everything else works."
     }

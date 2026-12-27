@@ -6,7 +6,9 @@ final class TipViewModel: ObservableObject {
   enum Notice: Hashable {
     case thanks
     case waitingForApproval
-    case failed
+    case notCharged
+    /// Apple reported a purchase that couldn't be confirmed, so it may be paid.
+    case unconfirmed
     /// Apple has no tips to show, or can't be reached.
     case unavailable
   }
@@ -28,7 +30,7 @@ final class TipViewModel: ObservableObject {
     do {
       tips = try await store.tips()
       if tips.isEmpty {
-        notice = .unavailable
+        sayUnavailable()
       } else if notice == .unavailable {
         notice = nil
       }
@@ -36,12 +38,13 @@ final class TipViewModel: ObservableObject {
       // The person left the screen.
     } catch {
       // Tips that were already found can still be tried.
-      if tips.isEmpty { notice = .unavailable }
+      if tips.isEmpty { sayUnavailable() }
     }
   }
 
   func leave(_ tip: Tip) async {
     guard buying == nil else { return }
+    let awaited = notice == .waitingForApproval ? notice : nil
     buying = tip
     notice = nil
     defer { buying = nil }
@@ -49,10 +52,12 @@ final class TipViewModel: ObservableObject {
       switch try await store.leave(tip) {
       case .finished: notice = .thanks
       case .waitingForApproval: notice = .waitingForApproval
-      case .cancelled: break
+      case .cancelled: notice = awaited
       }
+    } catch TipError.notVerified {
+      notice = .unconfirmed
     } catch {
-      notice = .failed
+      notice = .notCharged
     }
   }
 
@@ -65,8 +70,13 @@ final class TipViewModel: ObservableObject {
 
   /// What was said stays said once, but an approval is still awaited.
   func forgetNotice() {
-    if notice == .thanks || notice == .failed {
+    if notice != .waitingForApproval {
       notice = nil
     }
+  }
+
+  /// Thanks for a late tip matter more, and may not have been seen yet.
+  private func sayUnavailable() {
+    if notice == nil { notice = .unavailable }
   }
 }
